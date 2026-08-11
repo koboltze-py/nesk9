@@ -407,6 +407,14 @@ def main():
             print(f"[WARNUNG] Turso-Sync konnte nicht gestartet werden: {e}")
             print("[INFO] App läuft weiter mit lokalen Datenbanken.")
 
+        # WebNesk: Übersichtsseite auf den aktuellen Stand bringen (Basis-Snapshot;
+        # danach hält sich die Seite über die _push()-Hooks selbst aktuell)
+        try:
+            from functions.webnesk_export import trigger_regenerierung
+            trigger_regenerierung()
+        except Exception as e:
+            print(f"[WARNUNG] WebNesk-Export fehlgeschlagen: {e}")
+
         _init_done.set()
 
     threading.Thread(target=_do_init, daemon=True).start()

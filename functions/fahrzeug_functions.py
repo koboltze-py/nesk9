@@ -23,6 +23,11 @@ def _push(table: str, row_id: int) -> None:
             push_row(_NESK3_DB_PATH, table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -93,6 +98,11 @@ def loesche_fahrzeug(fahrzeug_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_NESK3_DB_PATH, "fahrzeuge", fahrzeug_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return result
@@ -177,6 +187,11 @@ def loesche_status_eintrag(eintrag_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_NESK3_DB_PATH, "fahrzeug_status", eintrag_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return result
@@ -276,6 +291,11 @@ def loesche_schaden(schaden_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_NESK3_DB_PATH, "fahrzeug_schaeden", schaden_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return result
@@ -391,6 +411,11 @@ def loesche_termin(termin_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_NESK3_DB_PATH, "fahrzeug_termine", termin_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return result

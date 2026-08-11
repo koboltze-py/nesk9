@@ -98,6 +98,15 @@ def _push(table: str, row_id: int) -> None:
             push_row(str(_DB_PFAD), table, dict(row))
     except Exception:
         pass
+    _regeneriere_webnesk()
+
+
+def _regeneriere_webnesk() -> None:
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def _push_delete(table: str, row_id: int) -> None:
@@ -107,6 +116,7 @@ def _push_delete(table: str, row_id: int) -> None:
         push_delete(str(_DB_PFAD), table, row_id)
     except Exception:
         pass
+    _regeneriere_webnesk()
 
 
 def _push_delete_by_fk(table: str, fk_col: str, fk_value) -> None:
@@ -116,6 +126,7 @@ def _push_delete_by_fk(table: str, fk_col: str, fk_value) -> None:
         push_delete_by_fk(str(_DB_PFAD), table, fk_col, fk_value)
     except Exception:
         pass
+    _regeneriere_webnesk()
 
 
 def _init_db():

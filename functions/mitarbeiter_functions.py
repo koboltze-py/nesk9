@@ -53,6 +53,11 @@ def _push_ma(table: str, row_id: int) -> None:
             push_row(_MA_DB_PATH, table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 # ── CRUD ───────────────────────────────────────────────────────────────────────
 
@@ -142,6 +147,11 @@ def mitarbeiter_loeschen(mitarbeiter_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_MA_DB_PATH, "mitarbeiter", mitarbeiter_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return True
