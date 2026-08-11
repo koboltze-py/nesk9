@@ -7,18 +7,27 @@ Kein Server, kein Turso: liest ausschließlich aus den lokalen SQLite-Datenbanke
 dieses PCs und schreibt eine einzelne, in sich geschlossene HTML-Datei, die
 direkt per Doppelklick / file:// im Browser geöffnet werden kann.
 
-Design und Filter sind an die Desktop-App angelehnt:
-  - Sidebar/Farben: SAP-Fiori-Palette aus config.py (FIORI_*), Sidebar-Look wie
-    gui/main_window.py SidebarButton.
-  - Filter je Modul entsprechen den tatsächlichen Filtern der jeweiligen GUI
-    (Jahr/Monat-Dropdowns, Status/Kategorie/Typ-Dropdowns, Suchfeld) - die
-    Optionslisten werden dynamisch aus den vorhandenen Daten abgeleitet, damit
-    sie nie veralten.
+Struktur/Design sind an die Desktop-App angelehnt:
+  - Sidebar (oberste Ebene) = NAV_ITEMS aus gui/main_window.py (Auswahl, siehe unten).
+  - Innerhalb jedes Sidebar-Punkts werden - wie in der App per QTabWidget - die
+    echten Unter-Tabs des jeweiligen GUI-Moduls nachgebildet, z.B.
+    Mitarbeiter → Übersicht/Schulungen/PSA-Verstöße/Verspätungen/Stellungnahmen/
+    Dienstanweisungen (recherchiert aus gui/mitarbeiter.py + mitarbeiter_dokumente.py),
+    Dienstliches → Einsätze/Patienten DRK Station/Sanitätsmaterial,
+    Passagiere → Beschwerden/Statistik, Telefonnummern → Alle/Kontakte/
+    Check-In (CIC)/Interne & Gate, Handys → Übersicht/Historie.
+  - Farben: SAP-Fiori-Palette aus config.py (FIORI_*), Sidebar-Look wie
+    gui/main_window.py SidebarButton, Tab-Leiste wie im echten QTabWidget-Design.
+  - Filter je (Unter-)Tab entsprechen den tatsächlichen Filtern der jeweiligen GUI;
+    Optionslisten werden dynamisch aus den Daten abgeleitet (nie veraltet).
 
 Ausgenommen sind bewusst: Module deren einziger Zweck das Erzeugen eines Exports
-ist (Dienstplan-Export, Bericht-Export, Code 19, Backup, Einstellungen) sowie
-Excel-/Dateisystem-basierte Module ohne strukturierte DB (Aufgaben, Checklisten,
-Mitarbeiter-Dokumente/Krankmeldungen).
+ist (Dienstplan-Export, Bericht-Export, Code 19, Backup, Einstellungen), reine
+Erfassungs-/Bearbeiten-Formulare (z.B. Handys "Details/Bearbeiten", Vorkommnisse
+"Erfassung"), sowie Excel-/Dateisystem-basierte Module ohne strukturierte DB
+(Aufgaben, Checklisten, Mitarbeiter-Dokumente-Dateibrowser/Krankmeldungen).
+Anruf-Protokoll (Call-Transcription) ist in der App selbst nicht in die
+Hauptnavigation eingebunden und wird deshalb hier ebenfalls nicht gezeigt.
 
 Aktualität: regenerieren() wird von den zentralen _push()-Helfern in praktisch
 allen Datenbank-Modulen nach jedem Schreib-/Löschvorgang aufgerufen (siehe
@@ -222,17 +231,15 @@ def _filterzeile(*teile: str) -> str:
 
 
 def _distinct(rows: list[dict], feld: str) -> list[str]:
-    werte = sorted({str(r[feld]) for r in rows if r.get(feld)})
-    return werte
+    return sorted({str(r[feld]) for r in rows if r.get(feld)})
 
 
 def _jahre_aus(rows: list[dict], datum_feld: str) -> list[str]:
-    jahre = sorted({j for r in rows if (j := _jahr_monat(r.get(datum_feld))[0])}, reverse=True)
-    return jahre
+    return sorted({j for r in rows if (j := _jahr_monat(r.get(datum_feld))[0])}, reverse=True)
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  MITARBEITER  (mitarbeiter.db)
+#  MITARBEITER  →  Übersicht  (mitarbeiter.db)
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_mitarbeiter() -> list[dict]:
@@ -244,8 +251,8 @@ def _lese_mitarbeiter() -> list[dict]:
     )
 
 
-def _tab_mitarbeiter(rows: list[dict]) -> str:
-    ziel = "tabelle-mitarbeiter"
+def _tab_mitarbeiter_uebersicht(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter-uebersicht"
     filter_html = _filterzeile(
         _suchfeld(ziel, "Suche nach Name, Position, Abteilung …"),
         _dropdown(ziel, "status", "Status", _distinct(rows, "status")),
@@ -265,7 +272,183 @@ def _tab_mitarbeiter(rows: list[dict]) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  FAHRZEUGE  (nesk3.db)
+#  MITARBEITER  →  Schulungen  (schulungen.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_schulungen() -> dict:
+    mitarbeiter = _lese("schulungen.db", "SELECT id, vorname, nachname, aktiv FROM mitarbeiter")
+    eintraege = _lese("schulungen.db",
+        "SELECT mitarbeiter_id, schulungstyp, datum_absolviert, gueltig_bis, "
+        "laeuft_nicht_ab, status FROM schulungseintraege")
+    heute = date.today()
+    for e in eintraege:
+        if _bool(e.get("laeuft_nicht_ab")):
+            e["anzeige_status"] = "läuft nicht ab"
+        else:
+            gb = _parse_datum(e.get("gueltig_bis"))
+            if gb is None:
+                e["anzeige_status"] = e.get("status") or "-"
+            else:
+                tage = (gb - heute).days
+                e["anzeige_status"] = "abgelaufen" if tage < 0 else ("bald ablaufend" if tage <= 60 else "gültig")
+    return {"mitarbeiter": mitarbeiter, "eintraege": eintraege}
+
+
+def _tab_schulungen(daten: dict) -> str:
+    by_ma: dict = {}
+    for e in daten["eintraege"]:
+        by_ma.setdefault(e["mitarbeiter_id"], []).append(e)
+
+    schulungstypen = sorted({e["schulungstyp"] for e in daten["eintraege"] if e.get("schulungstyp")})
+    gruppen = []
+    for m in daten["mitarbeiter"]:
+        eintraege = by_ma.get(m["id"], [])
+        n_ab = sum(1 for e in eintraege if e["anzeige_status"] == "abgelaufen")
+        n_bald = sum(1 for e in eintraege if e["anzeige_status"] == "bald ablaufend")
+        name = f'{m["vorname"]} {m["nachname"]}'
+        kopf = (f'{_esc(name)} '
+                f'{_badge(f"{n_ab} abgelaufen", "aus") if n_ab else ""} '
+                f'{_badge(f"{n_bald} bald ablaufend", "warn") if n_bald else ""}')
+        eintraege_sortiert = sorted(eintraege, key=lambda e: e["schulungstyp"] or "")
+        typen_vorhanden = " ".join(sorted({e["schulungstyp"] or "" for e in eintraege}))
+        detail = _tabelle(eintraege_sortiert, [
+            ("Schulungsart", "schulungstyp"), ("Absolviert", "datum_absolviert"),
+            ("Gültig bis", "gueltig_bis"),
+            ("Status", lambda r: _badge(r["anzeige_status"])),
+        ], "Keine Schulungseinträge.")
+        gruppen.append((n_ab * 1000 + n_bald, kopf, detail,
+                         {"status": "abgelaufen" if n_ab else ("bald ablaufend" if n_bald else "gültig"),
+                          "schulungstyp": typen_vorhanden}))
+
+    gruppen.sort(key=lambda g: -g[0])
+    gruppen_html = [(k, d, a) for _, k, d, a in gruppen]
+
+    ziel = "tabelle-mitarbeiter-schulungen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _dropdown(ziel, "status", "Status", ["gültig", "bald ablaufend", "abgelaufen", "läuft nicht ab"]),
+        _dropdown(ziel, "schulungstyp", "Schulungsart", schulungstypen),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen_html, "Keine Mitarbeiter gefunden.")}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  MITARBEITER  →  PSA-Verstöße  (psa.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_psa() -> list[dict]:
+    rows = _lese("psa.db",
+        "SELECT mitarbeiter, datum, psa_typ, bemerkung, aufgenommen_von FROM psa_verstoss")
+    rows.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
+    return rows
+
+
+def _tab_psa(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter-psa"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "psa_typ", "PSA-Typ", _distinct(rows, "psa_typ")),
+    )
+    tabelle = _tabelle(rows, [
+        ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("PSA-Typ", "psa_typ"),
+        ("Bemerkung", "bemerkung"), ("Aufgenommen von", "aufgenommen_von"),
+    ], "Keine PSA-Verstöße erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "psa_typ": r.get("psa_typ"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  MITARBEITER  →  Verspätungs-Protokoll  (verspaetungen.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_verspaetungen() -> list[dict]:
+    rows = _lese("verspaetungen.db",
+        "SELECT mitarbeiter, datum, dienst, dienstbeginn, dienstantritt, "
+        "verspaetung_min, begruendung FROM verspaetungen")
+    rows.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
+    return rows
+
+
+def _tab_verspaetungen(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter-verspaetungen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "dienst", "Dienst", _distinct(rows, "dienst")),
+    )
+    tabelle = _tabelle(rows, [
+        ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("Dienst", "dienst"),
+        ("Dienstbeginn", "dienstbeginn"), ("Antritt", "dienstantritt"),
+        ("Verspätung (min)", "verspaetung_min"), ("Begründung", "begruendung"),
+    ], "Keine Verspätungen erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "dienst": r.get("dienst"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  MITARBEITER  →  Stellungnahmen (Datenbank-Suche)  (stellungnahmen.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+_ART_ANZEIGE = {
+    "flug": "✈️ Flug-Vorfall",
+    "beschwerde": "🗣️ Passagierbeschwerde",
+    "nicht_mitgeflogen": "🚶 Nicht mitgeflogen",
+}
+
+
+def _lese_stellungnahmen() -> list[dict]:
+    rows = _lese("stellungnahmen.db",
+        "SELECT datum_vorfall, verfasst_am, mitarbeiter, art, flugnummer, "
+        "richtung, sachverhalt, beschwerde_text FROM stellungnahmen")
+    rows.sort(key=lambda r: _parse_datum(r.get("datum_vorfall")) or date.min, reverse=True)
+    return rows
+
+
+def _tab_stellungnahmen(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter-stellungnahmen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter, Flugnummer …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum_vorfall")),
+        _dropdown(ziel, "art", "Art", _distinct(rows, "art"), _ART_ANZEIGE),
+    )
+    tabelle = _tabelle(rows, [
+        ("Vorfall am", "datum_vorfall"), ("Verfasst am", "verfasst_am"),
+        ("Mitarbeiter", "mitarbeiter"), ("Art", lambda r: _badge(_ART_ANZEIGE.get(r.get("art"), r.get("art")), "info")),
+        ("Flug", "flugnummer"), ("Richtung", "richtung"),
+        ("Sachverhalt", lambda r: _esc((r.get("sachverhalt") or r.get("beschwerde_text") or "")[:200])),
+    ], "Keine Stellungnahmen erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum_vorfall")))), "art": r.get("art"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  MITARBEITER  →  Dienstanweisungen  (dienstanweisungen.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_dienstanweisungen() -> list[dict]:
+    rows = _lese("dienstanweisungen.db", "SELECT erstellt_am, titel, ausrichtung FROM dienstanweisungen")
+    rows.sort(key=lambda r: r.get("erstellt_am") or "", reverse=True)
+    return rows
+
+
+def _tab_dienstanweisungen(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter-dienstanweisungen"
+    filter_html = _filterzeile(
+        _dropdown(ziel, "ausrichtung", "Ausrichtung", _distinct(rows, "ausrichtung"),
+                   {"hoch": "Hochformat A4", "quer": "Querformat A4"}),
+    )
+    tabelle = _tabelle(rows, [
+        ("Erstellt am", "erstellt_am"), ("Titel", "titel"), ("Ausrichtung", "ausrichtung"),
+    ], "Keine Dienstanweisungen erfasst.", row_attrs=lambda r: {"ausrichtung": r.get("ausrichtung")})
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  FAHRZEUGE  (nesk3.db) - keine Unter-Tabs
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_fahrzeuge() -> dict:
@@ -333,68 +516,7 @@ def _tab_fahrzeuge(daten: dict) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  SCHULUNGEN  (schulungen.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_schulungen() -> dict:
-    mitarbeiter = _lese("schulungen.db", "SELECT id, vorname, nachname, aktiv FROM mitarbeiter")
-    eintraege = _lese("schulungen.db",
-        "SELECT mitarbeiter_id, schulungstyp, datum_absolviert, gueltig_bis, "
-        "laeuft_nicht_ab, status FROM schulungseintraege")
-    heute = date.today()
-    for e in eintraege:
-        if _bool(e.get("laeuft_nicht_ab")):
-            e["anzeige_status"] = "läuft nicht ab"
-        else:
-            gb = _parse_datum(e.get("gueltig_bis"))
-            if gb is None:
-                e["anzeige_status"] = e.get("status") or "-"
-            else:
-                tage = (gb - heute).days
-                e["anzeige_status"] = "abgelaufen" if tage < 0 else ("bald ablaufend" if tage <= 60 else "gültig")
-    return {"mitarbeiter": mitarbeiter, "eintraege": eintraege}
-
-
-def _tab_schulungen(daten: dict) -> str:
-    by_ma: dict = {}
-    for e in daten["eintraege"]:
-        by_ma.setdefault(e["mitarbeiter_id"], []).append(e)
-
-    schulungstypen = sorted({e["schulungstyp"] for e in daten["eintraege"] if e.get("schulungstyp")})
-    gruppen = []
-    for m in daten["mitarbeiter"]:
-        eintraege = by_ma.get(m["id"], [])
-        n_ab = sum(1 for e in eintraege if e["anzeige_status"] == "abgelaufen")
-        n_bald = sum(1 for e in eintraege if e["anzeige_status"] == "bald ablaufend")
-        name = f'{m["vorname"]} {m["nachname"]}'
-        kopf = (f'{_esc(name)} '
-                f'{_badge(f"{n_ab} abgelaufen", "aus") if n_ab else ""} '
-                f'{_badge(f"{n_bald} bald ablaufend", "warn") if n_bald else ""}')
-        eintraege_sortiert = sorted(eintraege, key=lambda e: e["schulungstyp"] or "")
-        typen_vorhanden = " ".join(sorted({e["schulungstyp"] or "" for e in eintraege}))
-        detail = _tabelle(eintraege_sortiert, [
-            ("Schulungsart", "schulungstyp"), ("Absolviert", "datum_absolviert"),
-            ("Gültig bis", "gueltig_bis"),
-            ("Status", lambda r: _badge(r["anzeige_status"])),
-        ], "Keine Schulungseinträge.")
-        gruppen.append((n_ab * 1000 + n_bald, kopf, detail,
-                         {"status": "abgelaufen" if n_ab else ("bald ablaufend" if n_bald else "gültig"),
-                          "schulungstyp": typen_vorhanden}))
-
-    gruppen.sort(key=lambda g: -g[0])
-    gruppen_html = [(k, d, a) for _, k, d, a in gruppen]
-
-    ziel = "tabelle-schulungen"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
-        _dropdown(ziel, "status", "Status", ["gültig", "bald ablaufend", "abgelaufen", "läuft nicht ab"]),
-        _dropdown(ziel, "schulungstyp", "Schulungsart", schulungstypen),
-    )
-    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen_html, "Keine Mitarbeiter gefunden.")}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  DIENSTLICHES / EINSÄTZE  (einsaetze.db)
+#  DIENSTLICHES  →  Einsätze  (einsaetze.db)
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_einsaetze() -> list[dict]:
@@ -405,8 +527,8 @@ def _lese_einsaetze() -> list[dict]:
     return rows
 
 
-def _tab_dienstliches(rows: list[dict]) -> str:
-    ziel = "tabelle-dienstliches"
+def _tab_einsaetze(rows: list[dict]) -> str:
+    ziel = "tabelle-dienstliches-einsaetze"
     filter_html = _filterzeile(
         _suchfeld(ziel, "Suche nach Stichwort, Ort, Personal …"),
         _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
@@ -421,7 +543,104 @@ def _tab_dienstliches(rows: list[dict]) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  ÜBERGABE / SCHICHTPROTOKOLL  (nesk3.db)
+#  DIENSTLICHES  →  Patienten DRK Station  (patienten_station.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_patienten() -> dict:
+    patienten = _lese("patienten_station.db",
+        "SELECT id, datum, uhrzeit, patient_typ, patient_name, patient_alter, geschlecht, "
+        "hergang_was, beschwerde_art, symptome, diagnose, massnahmen, arbeitsunfall, "
+        "drk_ma1, drk_ma2 FROM patienten")
+    patienten.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
+    medikamente = _lese("patienten_station.db",
+        "SELECT patienten_id, medikament, dosis, applikation FROM medikamente")
+    verbrauch = _lese("patienten_station.db",
+        "SELECT patienten_id, material, menge, einheit FROM verbrauchsmaterial")
+    return {"patienten": patienten, "medikamente": medikamente, "verbrauch": verbrauch}
+
+
+def _tab_patienten(daten: dict) -> str:
+    by_med: dict = {}
+    for m in daten["medikamente"]:
+        by_med.setdefault(m["patienten_id"], []).append(m)
+    by_vb: dict = {}
+    for v in daten["verbrauch"]:
+        by_vb.setdefault(v["patienten_id"], []).append(v)
+
+    gruppen = []
+    for p in daten["patienten"]:
+        pid = p["id"]
+        name = p.get("patient_name") or p.get("patient_typ") or "Unbekannt"
+        ist_au = _bool(p.get("arbeitsunfall"))
+        kopf = (f'{_esc(p.get("datum") or "")} '
+                f'<span class="akk-neben">{_esc(name)} · {_esc(p.get("diagnose") or "-")}</span>'
+                + (' ' + _badge("Arbeitsunfall", "warn") if ist_au else ""))
+        detail = _tabelle([p], [
+            ("Uhrzeit", "uhrzeit"), ("Alter", "patient_alter"), ("Geschlecht", "geschlecht"),
+            ("DRK-Personal", lambda r: ", ".join(filter(None, [r.get("drk_ma1"), r.get("drk_ma2")]))),
+        ])
+        detail += _abschnitt("Hergang / Beschwerdebild", f'<p class="freitext">'
+            f'{_esc(p.get("hergang_was") or "-")}<br>{_esc(p.get("beschwerde_art") or "")} - {_esc(p.get("symptome") or "")}</p>')
+        detail += _abschnitt("Maßnahmen", f'<p class="freitext">{_esc(p.get("massnahmen") or "-")}</p>')
+        detail += _abschnitt("Medikamente", _tabelle(by_med.get(pid, []), [
+            ("Medikament", "medikament"), ("Dosis", "dosis"), ("Applikation", "applikation"),
+        ], "Keine Medikamente erfasst."))
+        detail += _abschnitt("Verbrauchsmaterial", _tabelle(by_vb.get(pid, []), [
+            ("Material", "material"), ("Menge", "menge"), ("Einheit", "einheit"),
+        ], "Kein Verbrauchsmaterial erfasst."))
+        jahr, monat = _jahr_monat(p.get("datum"))
+        gruppen.append((kopf, detail, {"jahr": jahr, "monat": monat, "arbeitsunfall": "1" if ist_au else ""}))
+
+    ziel = "tabelle-dienstliches-patienten"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Name, Diagnose …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(daten["patienten"], "datum")),
+        _dropdown(ziel, "arbeitsunfall", "Arbeitsunfall", ["1"], {"1": "Nur Arbeitsunfälle"}),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Patienten erfasst.")}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  DIENSTLICHES  →  Sanitätsmaterial  (sanmat.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_sanmat() -> dict:
+    artikel = _lese(_cfg.SANMAT_DB_PATH, """
+        SELECT a.bezeichnung, a.kategorie, a.einheit,
+               COALESCE(b.menge, 0) AS menge, COALESCE(b.min_menge, 0) AS min_menge,
+               COALESCE(b.lagerort, '') AS lagerort
+        FROM artikel a LEFT JOIN bestand b ON b.artikel_id = a.id
+        WHERE a.aktiv = 1 ORDER BY a.kategorie, a.bezeichnung
+    """)
+    buchungen = _lese(_cfg.SANMAT_DB_PATH,
+        "SELECT datum, artikel_name, menge, typ, von, bemerkung FROM buchungen "
+        "ORDER BY datum DESC, id DESC LIMIT 150")
+    return {"artikel": artikel, "buchungen": buchungen}
+
+
+def _tab_sanmat(daten: dict) -> str:
+    def _bestand_badge(r):
+        knapp = r["menge"] <= r["min_menge"]
+        return _badge(f'{r["menge"]} {r.get("einheit") or ""}', "aus" if knapp else "ok")
+
+    ziel = "tabelle-dienstliches-sanmat"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Artikel, Kategorie …"),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["artikel"], "kategorie")),
+    )
+    tabelle = _tabelle(daten["artikel"], [
+        ("Kategorie", "kategorie"), ("Artikel", "bezeichnung"),
+        ("Bestand", _bestand_badge), ("Mindestbestand", "min_menge"), ("Lagerort", "lagerort"),
+    ], "Keine Artikel erfasst.", row_attrs=lambda r: {"kategorie": r.get("kategorie")})
+    buchungen = _tabelle(daten["buchungen"], [
+        ("Datum", "datum"), ("Artikel", "artikel_name"), ("Menge", "menge"),
+        ("Typ", lambda r: _badge(r.get("typ"), "info")), ("Von", "von"), ("Bemerkung", "bemerkung"),
+    ], "Keine Buchungen erfasst.")
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>' + _abschnitt("Verlauf (letzte Buchungen)", buchungen)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  ÜBERGABE / SCHICHTPROTOKOLL  (nesk3.db) - keine Unter-Tabs
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_uebergabe() -> dict:
@@ -488,7 +707,53 @@ def _tab_uebergabe(daten: dict) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  PASSAGIERE / EINSÄTZE (Tageszahlen)  (nesk3.db)
+#  PASSAGIERE  →  Beschwerden  (beschwerden.db)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _lese_beschwerden() -> dict:
+    beschwerden = _lese(_cfg.BESCHWERDEN_DB_PATH,
+        "SELECT id, datum_eingang, quelle, originaltext, betroffener, "
+        "name_beschwerdefuehrer, kategorie, prioritaet, status, massnahme "
+        "FROM beschwerden ORDER BY datum_eingang DESC")
+    antworten = _lese(_cfg.BESCHWERDEN_DB_PATH,
+        "SELECT beschwerde_id, datum, empfaenger, betreff, antworttext FROM beschwerde_antworten")
+    return {"beschwerden": beschwerden, "antworten": antworten}
+
+
+def _tab_beschwerden(daten: dict) -> str:
+    by_antw: dict = {}
+    for a in daten["antworten"]:
+        by_antw.setdefault(a["beschwerde_id"], []).append(a)
+
+    gruppen = []
+    for b in daten["beschwerden"]:
+        kopf = (f'{_esc(b.get("datum_eingang") or "")} '
+                f'<span class="akk-neben">{_esc(b.get("kategorie") or "")} · {_esc(b.get("betroffener") or "")}</span> '
+                f'{_badge(b.get("prioritaet"))} '
+                f'{_badge(b.get("status"))}')
+        detail = _tabelle([b], [("Quelle", "quelle"), ("Beschwerdeführer", "name_beschwerdefuehrer")])
+        detail += _abschnitt("Beschwerdetext", f'<p class="freitext">{_esc(b.get("originaltext") or "-")}</p>')
+        detail += _abschnitt("Maßnahme", f'<p class="freitext">{_esc(b.get("massnahme") or "-")}</p>')
+        detail += _abschnitt("Antworten", _tabelle(by_antw.get(b["id"], []), [
+            ("Datum", "datum"), ("Empfänger", "empfaenger"),
+            ("Betreff", "betreff"), ("Antwort", "antworttext"),
+        ], "Keine Antworten erfasst."))
+        gruppen.append((kopf, detail, {
+            "status": b.get("status"), "prioritaet": b.get("prioritaet"), "kategorie": b.get("kategorie"),
+        }))
+
+    ziel = "tabelle-passagiere-beschwerden"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Kategorie, Betroffener …"),
+        _dropdown(ziel, "status", "Status", _distinct(daten["beschwerden"], "status")),
+        _dropdown(ziel, "prioritaet", "Priorität", _distinct(daten["beschwerden"], "prioritaet")),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["beschwerden"], "kategorie")),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Beschwerden erfasst.")}</div>'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  PASSAGIERE  →  Statistik (Tageszahlen)  (nesk3.db)
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_passagiere() -> list[dict]:
@@ -498,12 +763,12 @@ def _lese_passagiere() -> list[dict]:
     return [{"datum": d, "pax_zahl": pax.get(d, 0), "einsaetze_zahl": ein.get(d, 0)} for d in daten]
 
 
-def _tab_passagiere(rows: list[dict]) -> str:
+def _tab_passagiere_statistik(rows: list[dict]) -> str:
     gesamt_pax = sum(r["pax_zahl"] for r in rows)
     gesamt_ein = sum(r["einsaetze_zahl"] for r in rows)
     hinweis = (f'<p class="hinweis">Summe der letzten {len(rows)} erfassten Tage: '
                f'{gesamt_pax:,} Passagiere · {gesamt_ein:,} Einsätze</p>').replace(",", ".")
-    ziel = "tabelle-passagiere"
+    ziel = "tabelle-passagiere-statistik"
     filter_html = _filterzeile(_jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")))
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Passagiere", "pax_zahl"), ("Einsätze", "einsaetze_zahl"),
@@ -512,7 +777,8 @@ def _tab_passagiere(rows: list[dict]) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  TELEFONNUMMERN  (telefonnummern.db)
+#  TELEFONNUMMERN  →  Alle / Kontakte / Check-In (CIC) / Interne & Gate
+#  (telefonnummern.db) - Aufteilung wie gui/telefonnummern.py _TABS
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_telefonnummern() -> list[dict]:
@@ -521,8 +787,8 @@ def _lese_telefonnummern() -> list[dict]:
         "FROM telefonnummern ORDER BY kategorie, bezeichnung")
 
 
-def _tab_telefonnummern(rows: list[dict]) -> str:
-    ziel = "tabelle-telefonnummern"
+def _tab_telefonnummern_alle(rows: list[dict]) -> str:
+    ziel = "tabelle-telefonnummern-alle"
     filter_html = _filterzeile(
         _suchfeld(ziel, "Suche nach Name, Nummer …"),
         _dropdown(ziel, "sheet", "Quelle", _distinct(rows, "sheet")),
@@ -535,8 +801,25 @@ def _tab_telefonnummern(rows: list[dict]) -> str:
     return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
+def _tab_telefonnummern_teil(rows: list[dict], suffix: str, sheet_muster: list[str]) -> str:
+    gefiltert = [r for r in rows
+                 if any(m.lower() in (r.get("sheet") or "").lower() for m in sheet_muster)]
+    ziel = f"tabelle-telefonnummern-{suffix}"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Name, Nummer …"),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(gefiltert, "kategorie")),
+    )
+    tabelle = _tabelle(gefiltert, [
+        ("Kategorie", "kategorie"), ("Bezeichnung", "bezeichnung"), ("Nummer", "nummer"),
+        ("E-Mail", "email"), ("Bemerkung", "bemerkung"),
+    ], "Keine Telefonnummern in dieser Kategorie.", row_attrs=lambda r: {"kategorie": r.get("kategorie")})
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
 # ══════════════════════════════════════════════════════════════════════════
-#  HANDYS  (handys.db) - PIN/PUK werden bewusst NICHT angezeigt (Secrets)
+#  HANDYS  →  Übersicht / Historie  (handys.db)
+#  (Details/Bearbeiten und Berichte sind Erfassungs-/Export-Funktionen,
+#   bleiben app-exklusiv - PIN/PUK werden bewusst NICHT angezeigt)
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_handys() -> dict:
@@ -546,17 +829,13 @@ def _lese_handys() -> dict:
         "FROM handys ORDER BY inventarnummer")
     historie = _lese("handys.db",
         "SELECT handy_id, feld, alter_wert, neuer_wert, benutzer, geaendert_am "
-        "FROM handys_historie ORDER BY handy_id, geaendert_am DESC")
+        "FROM handys_historie ORDER BY geaendert_am DESC")
     return {"handys": handys, "historie": historie}
 
 
-def _tab_handys(daten: dict) -> str:
-    by_hist: dict = {}
-    for h in daten["historie"]:
-        by_hist.setdefault(h["handy_id"], []).append(h)
-
+def _tab_handys_uebersicht(handys: list[dict]) -> str:
     gruppen = []
-    for h in daten["handys"]:
+    for h in handys:
         kopf = (f'{_esc(h["inventarnummer"])} '
                 f'<span class="akk-neben">{_esc(h.get("hersteller") or "")} {_esc(h.get("modell") or "")}</span> '
                 f'{_badge(h.get("zustand"))}')
@@ -567,23 +846,36 @@ def _tab_handys(daten: dict) -> str:
         if h.get("zustand") == "Defekt":
             detail += _abschnitt("Defekt", f'{_esc(h.get("defekt_beschreibung") or "-")} '
                                             f'(seit {_esc(h.get("defekt_datum") or "-")})')
-        detail += _abschnitt("Änderungshistorie", _tabelle(by_hist.get(h["id"], []), [
-            ("Feld", "feld"), ("Alter Wert", "alter_wert"), ("Neuer Wert", "neuer_wert"),
-            ("Von", "benutzer"), ("Am", "geaendert_am"),
-        ], "Keine Änderungen erfasst."))
         gruppen.append((kopf, detail, {"zustand": h.get("zustand"), "standort": h.get("standort")}))
 
-    ziel = "tabelle-handys"
+    ziel = "tabelle-handys-uebersicht"
     filter_html = _filterzeile(
         _suchfeld(ziel, "Suche nach Inventarnummer, Standort …"),
-        _dropdown(ziel, "zustand", "Zustand", _distinct(daten["handys"], "zustand")),
-        _dropdown(ziel, "standort", "Standort", _distinct(daten["handys"], "standort")),
+        _dropdown(ziel, "zustand", "Zustand", _distinct(handys, "zustand")),
+        _dropdown(ziel, "standort", "Standort", _distinct(handys, "standort")),
     )
     return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Handys erfasst.")}</div>'
 
 
+def _tab_handys_historie(handys: list[dict], historie: list[dict]) -> str:
+    namen = {h["id"]: h["inventarnummer"] for h in handys}
+    rows = [{**h, "geraet": namen.get(h["handy_id"], "?")} for h in historie]
+
+    ziel = "tabelle-handys-historie"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche …"),
+        _dropdown(ziel, "geraet", "Gerät", sorted(set(namen.values()))),
+    )
+    tabelle = _tabelle(rows, [
+        ("Gerät", "geraet"), ("Feld", "feld"), ("Alter Wert", "alter_wert"),
+        ("Neuer Wert", "neuer_wert"), ("Von", "benutzer"), ("Am", "geaendert_am"),
+    ], "Keine Änderungen erfasst.", row_attrs=lambda r: {"geraet": r.get("geraet")})
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
+
+
 # ══════════════════════════════════════════════════════════════════════════
-#  VORKOMMNISSE  (vorkommnisse.db)
+#  VORKOMMNISSE  →  Gespeicherte Vorkommnisse  (vorkommnisse.db)
+#  ("Erfassung"-Tab ist ein reines Formular, bleibt app-exklusiv)
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_vorkommnisse() -> list[dict]:
@@ -622,7 +914,7 @@ def _tab_vorkommnisse(rows: list[dict]) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  WORKFLOW / STÄRKEMELDUNG-ABGLEICH  (workflow.db)
+#  WORKFLOW / STÄRKEMELDUNG-ABGLEICH  (workflow.db) - keine Unter-Tabs
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_workflow() -> list[dict]:
@@ -651,247 +943,8 @@ def _tab_workflow(rows: list[dict]) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  BESCHWERDEN  (beschwerden.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_beschwerden() -> dict:
-    beschwerden = _lese(_cfg.BESCHWERDEN_DB_PATH,
-        "SELECT id, datum_eingang, quelle, originaltext, betroffener, "
-        "name_beschwerdefuehrer, kategorie, prioritaet, status, massnahme "
-        "FROM beschwerden ORDER BY datum_eingang DESC")
-    antworten = _lese(_cfg.BESCHWERDEN_DB_PATH,
-        "SELECT beschwerde_id, datum, empfaenger, betreff, antworttext FROM beschwerde_antworten")
-    return {"beschwerden": beschwerden, "antworten": antworten}
-
-
-def _tab_beschwerden(daten: dict) -> str:
-    by_antw: dict = {}
-    for a in daten["antworten"]:
-        by_antw.setdefault(a["beschwerde_id"], []).append(a)
-
-    gruppen = []
-    for b in daten["beschwerden"]:
-        kopf = (f'{_esc(b.get("datum_eingang") or "")} '
-                f'<span class="akk-neben">{_esc(b.get("kategorie") or "")} · {_esc(b.get("betroffener") or "")}</span> '
-                f'{_badge(b.get("prioritaet"))} '
-                f'{_badge(b.get("status"))}')
-        detail = _tabelle([b], [("Quelle", "quelle"), ("Beschwerdeführer", "name_beschwerdefuehrer")])
-        detail += _abschnitt("Beschwerdetext", f'<p class="freitext">{_esc(b.get("originaltext") or "-")}</p>')
-        detail += _abschnitt("Maßnahme", f'<p class="freitext">{_esc(b.get("massnahme") or "-")}</p>')
-        detail += _abschnitt("Antworten", _tabelle(by_antw.get(b["id"], []), [
-            ("Datum", "datum"), ("Empfänger", "empfaenger"),
-            ("Betreff", "betreff"), ("Antwort", "antworttext"),
-        ], "Keine Antworten erfasst."))
-        gruppen.append((kopf, detail, {
-            "status": b.get("status"), "prioritaet": b.get("prioritaet"), "kategorie": b.get("kategorie"),
-        }))
-
-    ziel = "tabelle-beschwerden"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Kategorie, Betroffener …"),
-        _dropdown(ziel, "status", "Status", _distinct(daten["beschwerden"], "status")),
-        _dropdown(ziel, "prioritaet", "Priorität", _distinct(daten["beschwerden"], "prioritaet")),
-        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["beschwerden"], "kategorie")),
-    )
-    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Beschwerden erfasst.")}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  PSA-VERSTÖSSE  (psa.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_psa() -> list[dict]:
-    rows = _lese("psa.db",
-        "SELECT mitarbeiter, datum, psa_typ, bemerkung, aufgenommen_von FROM psa_verstoss")
-    rows.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
-    return rows
-
-
-def _tab_psa(rows: list[dict]) -> str:
-    ziel = "tabelle-psa"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
-        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
-        _dropdown(ziel, "psa_typ", "PSA-Typ", _distinct(rows, "psa_typ")),
-    )
-    tabelle = _tabelle(rows, [
-        ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("PSA-Typ", "psa_typ"),
-        ("Bemerkung", "bemerkung"), ("Aufgenommen von", "aufgenommen_von"),
-    ], "Keine PSA-Verstöße erfasst.", row_attrs=lambda r: {
-        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "psa_typ": r.get("psa_typ"),
-    })
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  STELLUNGNAHMEN  (stellungnahmen.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-_ART_ANZEIGE = {
-    "flug": "✈️ Flug-Vorfall",
-    "beschwerde": "🗣️ Passagierbeschwerde",
-    "nicht_mitgeflogen": "🚶 Nicht mitgeflogen",
-}
-
-
-def _lese_stellungnahmen() -> list[dict]:
-    rows = _lese("stellungnahmen.db",
-        "SELECT datum_vorfall, verfasst_am, mitarbeiter, art, flugnummer, "
-        "richtung, sachverhalt, beschwerde_text FROM stellungnahmen")
-    rows.sort(key=lambda r: _parse_datum(r.get("datum_vorfall")) or date.min, reverse=True)
-    return rows
-
-
-def _tab_stellungnahmen(rows: list[dict]) -> str:
-    ziel = "tabelle-stellungnahmen"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Mitarbeiter, Flugnummer …"),
-        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum_vorfall")),
-        _dropdown(ziel, "art", "Art", _distinct(rows, "art"), _ART_ANZEIGE),
-    )
-    tabelle = _tabelle(rows, [
-        ("Vorfall am", "datum_vorfall"), ("Verfasst am", "verfasst_am"),
-        ("Mitarbeiter", "mitarbeiter"), ("Art", lambda r: _badge(_ART_ANZEIGE.get(r.get("art"), r.get("art")), "info")),
-        ("Flug", "flugnummer"), ("Richtung", "richtung"),
-        ("Sachverhalt", lambda r: _esc((r.get("sachverhalt") or r.get("beschwerde_text") or "")[:200])),
-    ], "Keine Stellungnahmen erfasst.", row_attrs=lambda r: {
-        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum_vorfall")))), "art": r.get("art"),
-    })
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  PATIENTEN-STATION  (patienten_station.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_patienten() -> dict:
-    patienten = _lese("patienten_station.db",
-        "SELECT id, datum, uhrzeit, patient_typ, patient_name, patient_alter, geschlecht, "
-        "hergang_was, beschwerde_art, symptome, diagnose, massnahmen, arbeitsunfall, "
-        "drk_ma1, drk_ma2 FROM patienten")
-    patienten.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
-    medikamente = _lese("patienten_station.db",
-        "SELECT patienten_id, medikament, dosis, applikation FROM medikamente")
-    verbrauch = _lese("patienten_station.db",
-        "SELECT patienten_id, material, menge, einheit FROM verbrauchsmaterial")
-    return {"patienten": patienten, "medikamente": medikamente, "verbrauch": verbrauch}
-
-
-def _tab_patienten(daten: dict) -> str:
-    by_med: dict = {}
-    for m in daten["medikamente"]:
-        by_med.setdefault(m["patienten_id"], []).append(m)
-    by_vb: dict = {}
-    for v in daten["verbrauch"]:
-        by_vb.setdefault(v["patienten_id"], []).append(v)
-
-    gruppen = []
-    for p in daten["patienten"]:
-        pid = p["id"]
-        name = p.get("patient_name") or p.get("patient_typ") or "Unbekannt"
-        ist_au = _bool(p.get("arbeitsunfall"))
-        kopf = (f'{_esc(p.get("datum") or "")} '
-                f'<span class="akk-neben">{_esc(name)} · {_esc(p.get("diagnose") or "-")}</span>'
-                + (' ' + _badge("Arbeitsunfall", "warn") if ist_au else ""))
-        detail = _tabelle([p], [
-            ("Uhrzeit", "uhrzeit"), ("Alter", "patient_alter"), ("Geschlecht", "geschlecht"),
-            ("DRK-Personal", lambda r: ", ".join(filter(None, [r.get("drk_ma1"), r.get("drk_ma2")]))),
-        ])
-        detail += _abschnitt("Hergang / Beschwerdebild", f'<p class="freitext">'
-            f'{_esc(p.get("hergang_was") or "-")}<br>{_esc(p.get("beschwerde_art") or "")} - {_esc(p.get("symptome") or "")}</p>')
-        detail += _abschnitt("Maßnahmen", f'<p class="freitext">{_esc(p.get("massnahmen") or "-")}</p>')
-        detail += _abschnitt("Medikamente", _tabelle(by_med.get(pid, []), [
-            ("Medikament", "medikament"), ("Dosis", "dosis"), ("Applikation", "applikation"),
-        ], "Keine Medikamente erfasst."))
-        detail += _abschnitt("Verbrauchsmaterial", _tabelle(by_vb.get(pid, []), [
-            ("Material", "material"), ("Menge", "menge"), ("Einheit", "einheit"),
-        ], "Kein Verbrauchsmaterial erfasst."))
-        jahr, monat = _jahr_monat(p.get("datum"))
-        gruppen.append((kopf, detail, {"jahr": jahr, "monat": monat, "arbeitsunfall": "1" if ist_au else ""}))
-
-    ziel = "tabelle-patienten"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Name, Diagnose …"),
-        _jahr_monat_dropdowns(ziel, _jahre_aus(daten["patienten"], "datum")),
-        _dropdown(ziel, "arbeitsunfall", "Arbeitsunfall", ["1"], {"1": "Nur Arbeitsunfälle"}),
-    )
-    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Patienten erfasst.")}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  ANRUF-PROTOKOLL (Call-Transcription)  (call_transcription.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_calls() -> list[dict]:
-    rows = _lese("call_transcription.db",
-        "SELECT datum, uhrzeit, anrufer, telefon, richtung, kategorie, betreff, "
-        "notiz, erledigt FROM call_logs")
-    rows.sort(key=lambda r: (_parse_datum(r.get("datum")) or date.min, r.get("uhrzeit") or ""), reverse=True)
-    return rows
-
-
-def _tab_calls(rows: list[dict]) -> str:
-    ziel = "tabelle-calls"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Anrufer, Betreff …"),
-        _dropdown(ziel, "richtung", "Richtung", _distinct(rows, "richtung")),
-        _dropdown(ziel, "kategorie", "Kategorie", _distinct(rows, "kategorie")),
-        '<label class="checkbox-label"><input type="checkbox" class="filter-checkbox" '
-        f'data-ziel="{ziel}" data-feld="erledigt" data-zielwert="offen"> Nur offene anzeigen</label>',
-    )
-    tabelle = _tabelle(rows, [
-        ("Datum", "datum"), ("Uhrzeit", "uhrzeit"), ("Richtung", lambda r: _badge(r.get("richtung"), "info")),
-        ("Anrufer", "anrufer"), ("Telefon", "telefon"), ("Kategorie", "kategorie"),
-        ("Betreff", "betreff"), ("Notiz", "notiz"),
-        ("Erledigt", lambda r: _badge("Ja" if _bool(r.get("erledigt")) else "Offen")),
-    ], "Keine Anrufe erfasst.", row_attrs=lambda r: {
-        "richtung": r.get("richtung"), "kategorie": r.get("kategorie"),
-        "erledigt": "erledigt" if _bool(r.get("erledigt")) else "offen",
-    })
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  SANMAT / VERBRAUCHSMATERIAL  (sanmat.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_sanmat() -> dict:
-    artikel = _lese(_cfg.SANMAT_DB_PATH, """
-        SELECT a.bezeichnung, a.kategorie, a.einheit,
-               COALESCE(b.menge, 0) AS menge, COALESCE(b.min_menge, 0) AS min_menge,
-               COALESCE(b.lagerort, '') AS lagerort
-        FROM artikel a LEFT JOIN bestand b ON b.artikel_id = a.id
-        WHERE a.aktiv = 1 ORDER BY a.kategorie, a.bezeichnung
-    """)
-    buchungen = _lese(_cfg.SANMAT_DB_PATH,
-        "SELECT datum, artikel_name, menge, typ, von, bemerkung FROM buchungen "
-        "ORDER BY datum DESC, id DESC LIMIT 150")
-    return {"artikel": artikel, "buchungen": buchungen}
-
-
-def _tab_sanmat(daten: dict) -> str:
-    def _bestand_badge(r):
-        knapp = r["menge"] <= r["min_menge"]
-        return _badge(f'{r["menge"]} {r.get("einheit") or ""}', "aus" if knapp else "ok")
-
-    ziel = "tabelle-sanmat"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Artikel, Kategorie …"),
-        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["artikel"], "kategorie")),
-    )
-    tabelle = _tabelle(daten["artikel"], [
-        ("Kategorie", "kategorie"), ("Artikel", "bezeichnung"),
-        ("Bestand", _bestand_badge), ("Mindestbestand", "min_menge"), ("Lagerort", "lagerort"),
-    ], "Keine Artikel erfasst.", row_attrs=lambda r: {"kategorie": r.get("kategorie")})
-    buchungen = _tabelle(daten["buchungen"], [
-        ("Datum", "datum"), ("Artikel", "artikel_name"), ("Menge", "menge"),
-        ("Typ", lambda r: _badge(r.get("typ"), "info")), ("Von", "von"), ("Bemerkung", "bemerkung"),
-    ], "Keine Buchungen erfasst.")
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>' + _abschnitt("Letzte Buchungen", buchungen)
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  NOTIZEN  (notizen.db) - keine Filter in der App, nur Suche
+#  NOTIZEN  (notizen.db) - kein eigener Sidebar-Punkt (wie in der App Teil
+#  des Dashboard-Kalenders), daher als kleiner Abschnitt im Dashboard gezeigt
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_notizen() -> list[dict]:
@@ -900,92 +953,45 @@ def _lese_notizen() -> list[dict]:
     return rows
 
 
-def _tab_notizen(rows: list[dict]) -> str:
-    ziel = "tabelle-notizen"
-    filter_html = _filterzeile(_suchfeld(ziel, "Suche nach Titel, Text …"))
-    tabelle = _tabelle(rows, [
-        ("Datum", "datum"), ("Titel", "titel"), ("Text", "text"),
-        ("Status", lambda r: _badge(r.get("status"))),
-    ], "Keine Notizen erfasst.")
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
 # ══════════════════════════════════════════════════════════════════════════
-#  DIENSTANWEISUNGEN  (dienstanweisungen.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_dienstanweisungen() -> list[dict]:
-    rows = _lese("dienstanweisungen.db", "SELECT erstellt_am, titel, ausrichtung FROM dienstanweisungen")
-    rows.sort(key=lambda r: r.get("erstellt_am") or "", reverse=True)
-    return rows
-
-
-def _tab_dienstanweisungen(rows: list[dict]) -> str:
-    ziel = "tabelle-dienstanweisungen"
-    filter_html = _filterzeile(
-        _dropdown(ziel, "ausrichtung", "Ausrichtung", _distinct(rows, "ausrichtung"),
-                   {"hoch": "Hochformat A4", "quer": "Querformat A4"}),
-    )
-    tabelle = _tabelle(rows, [
-        ("Erstellt am", "erstellt_am"), ("Titel", "titel"), ("Ausrichtung", "ausrichtung"),
-    ], "Keine Dienstanweisungen erfasst.", row_attrs=lambda r: {"ausrichtung": r.get("ausrichtung")})
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  VERSPÄTUNGEN  (verspaetungen.db)
-# ══════════════════════════════════════════════════════════════════════════
-
-def _lese_verspaetungen() -> list[dict]:
-    rows = _lese("verspaetungen.db",
-        "SELECT mitarbeiter, datum, dienst, dienstbeginn, dienstantritt, "
-        "verspaetung_min, begruendung FROM verspaetungen")
-    rows.sort(key=lambda r: _parse_datum(r.get("datum")) or date.min, reverse=True)
-    return rows
-
-
-def _tab_verspaetungen(rows: list[dict]) -> str:
-    ziel = "tabelle-verspaetungen"
-    filter_html = _filterzeile(
-        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
-        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
-        _dropdown(ziel, "dienst", "Dienst", _distinct(rows, "dienst")),
-    )
-    tabelle = _tabelle(rows, [
-        ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("Dienst", "dienst"),
-        ("Dienstbeginn", "dienstbeginn"), ("Antritt", "dienstantritt"),
-        ("Verspätung (min)", "verspaetung_min"), ("Begründung", "begruendung"),
-    ], "Keine Verspätungen erfasst.", row_attrs=lambda r: {
-        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "dienst": r.get("dienst"),
-    })
-    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
-
-
-# ══════════════════════════════════════════════════════════════════════════
-#  Sidebar-Navigation (Reihenfolge/Icons wie in gui/main_window.py NAV_ITEMS)
+#  Sidebar-Navigation (oberste Ebene = NAV_ITEMS aus gui/main_window.py,
+#  reduziert um Export-/Admin-/Excel-Module). Vierter Wert = Unter-Tabs
+#  (sub_id, Anzeigename) oder None, wenn das Modul in der App keine Tabs hat.
 # ══════════════════════════════════════════════════════════════════════════
 
 _NAV = [
-    ("dashboard", "🏠", "Dashboard"),
-    ("mitarbeiter", "👥", "Mitarbeiter"),
-    ("fahrzeuge", "🚗", "Fahrzeuge"),
-    ("schulungen", "🎓", "Schulungen"),
-    ("dienstliches", "☕", "Dienstliches"),
-    ("uebergabe", "📋", "Übergabe"),
-    ("passagiere", "✈️", "Passagiere"),
-    ("telefonnummern", "📞", "Telefonnummern"),
-    ("handys", "📱", "Handys"),
-    ("vorkommnisse", "⚠️", "Vorkommnisse"),
-    ("workflow", "🔄", "Workflow"),
-    ("beschwerden", "💬", "Beschwerden"),
-    ("psa", "🦺", "PSA-Verstöße"),
-    ("stellungnahmen", "📝", "Stellungnahmen"),
-    ("patienten", "🏥", "Patienten-Station"),
-    ("calls", "☎️", "Anruf-Protokoll"),
-    ("sanmat", "💊", "SanMat"),
-    ("notizen", "🗒️", "Notizen"),
-    ("dienstanweisungen", "📄", "Dienstanweisungen"),
-    ("verspaetungen", "⏰", "Verspätungen"),
+    ("dashboard", "🏠", "Dashboard", None),
+    ("mitarbeiter", "👥", "Mitarbeiter", [
+        ("uebersicht", "👥 Übersicht"),
+        ("schulungen", "🎓 Schulungen"),
+        ("psa", "🦺 PSA-Verstöße"),
+        ("verspaetungen", "⏰ Verspätungs-Protokoll"),
+        ("stellungnahmen", "🔍 Stellungnahmen"),
+        ("dienstanweisungen", "📄 Dienstanweisungen"),
+    ]),
+    ("fahrzeuge", "🚗", "Fahrzeuge", None),
+    ("dienstliches", "☕", "Dienstliches", [
+        ("einsaetze", "🚑 Einsätze"),
+        ("patienten", "🏥 Patienten DRK Station"),
+        ("sanmat", "🩺 Sanitätsmaterial"),
+    ]),
+    ("uebergabe", "📋", "Übergabe", None),
+    ("passagiere", "✈️", "Passagiere", [
+        ("beschwerden", "📣 Beschwerden"),
+        ("statistik", "📊 Statistik"),
+    ]),
+    ("telefonnummern", "📞", "Telefonnummern", [
+        ("alle", "🔍 Alle"),
+        ("kontakte", "📋 Kontakte"),
+        ("checkin", "🏪 Check-In (CIC)"),
+        ("intern", "🚪 Interne & Gate"),
+    ]),
+    ("handys", "📱", "Handys", [
+        ("uebersicht", "📋 Übersicht"),
+        ("historie", "🕐 Historie"),
+    ]),
+    ("vorkommnisse", "⚠️", "Vorkommnisse", None),
+    ("workflow", "🔄", "Workflow", None),
 ]
 
 
@@ -1018,6 +1024,13 @@ main.inhalt { flex:1; padding:26px 30px; max-width:1300px; }
 .tab-inhalt.aktiv { display:block; }
 h1 { font-size:1.4rem; color:var(--sidebar); margin:0 0 16px; border-bottom:3px solid var(--tab-aktiv); padding-bottom:8px; }
 h3.unterabschnitt { font-size:0.92rem; color:var(--tab-aktiv); margin:16px 0 8px; text-transform:uppercase; letter-spacing:.03em; }
+.subtabs { display:flex; gap:2px; border-bottom:2px solid var(--rand); margin-bottom:18px; flex-wrap:wrap; }
+.subtab-btn { background:none; border:none; padding:9px 16px; font-size:0.87rem; color:#5b6b81;
+              cursor:pointer; border-bottom:3px solid transparent; margin-bottom:-2px; white-space:nowrap; }
+.subtab-btn:hover { color:var(--tab-aktiv); }
+.subtab-btn.aktiv { color:var(--tab-aktiv); border-bottom-color:var(--tab-aktiv); font-weight:600; }
+.subtab-inhalt { display:none; }
+.subtab-inhalt.aktiv { display:block; }
 .kacheln { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px,1fr)); gap:14px; }
 .kachel { background:var(--karte); border-radius:6px; padding:16px 18px; box-shadow:var(--schatten); border-left:4px solid var(--blau); }
 .kachel-warn { border-left-color:var(--warn); } .kachel-error { border-left-color:var(--error); }
@@ -1062,6 +1075,16 @@ document.querySelectorAll('.nav-btn').forEach(function(btn){
     btn.classList.add('aktiv');
   });
 });
+document.querySelectorAll('.subtab-btn').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    var gruppe = btn.closest('.tab-inhalt');
+    if (!gruppe) return;
+    gruppe.querySelectorAll(':scope > .subtabs > .subtab-btn').forEach(function(b){ b.classList.remove('aktiv'); });
+    gruppe.querySelectorAll(':scope > .subtab-inhalt').forEach(function(el){ el.classList.remove('aktiv'); });
+    btn.classList.add('aktiv');
+    document.getElementById('subtab-' + btn.dataset.subtab).classList.add('aktiv');
+  });
+});
 
 function _webneskFilterAnwenden(zielId) {
   var ziel = document.getElementById(zielId);
@@ -1103,6 +1126,20 @@ document.querySelectorAll('.akk-kopf').forEach(function(btn){
 """
 
 
+def _baue_tab(tid: str, icon: str, label: str, subtabs, inhalte: dict) -> str:
+    aktiv = " aktiv" if tid == "dashboard" else ""
+    if subtabs is None:
+        return f'<div class="tab-inhalt{aktiv}" id="tab-{tid}"><h1>{_esc(label)}</h1>{inhalte[tid]}</div>'
+    knoepfe, bodies = [], []
+    for i, (sid, slabel) in enumerate(subtabs):
+        voll = f"{tid}-{sid}"
+        s_aktiv = " aktiv" if i == 0 else ""
+        knoepfe.append(f'<button type="button" class="subtab-btn{s_aktiv}" data-subtab="{voll}">{_esc(slabel)}</button>')
+        bodies.append(f'<div class="subtab-inhalt{s_aktiv}" id="subtab-{voll}">{inhalte[voll]}</div>')
+    return (f'<div class="tab-inhalt{aktiv}" id="tab-{tid}"><h1>{_esc(label)}</h1>'
+            f'<div class="subtabs">{"".join(knoepfe)}</div>{"".join(bodies)}</div>')
+
+
 # ══════════════════════════════════════════════════════════════════════════
 #  Zusammenbau
 # ══════════════════════════════════════════════════════════════════════════
@@ -1110,24 +1147,23 @@ document.querySelectorAll('.akk-kopf').forEach(function(btn){
 def regenerieren() -> str:
     """Liest alle lokalen DBs und schreibt Daten/Webnesk/uebersicht.html neu."""
     mitarbeiter = _lese_mitarbeiter()
-    fahrzeuge = _lese_fahrzeuge()
     schulungen = _lese_schulungen()
+    psa = _lese_psa()
+    verspaetungen = _lese_verspaetungen()
+    stellungnahmen = _lese_stellungnahmen()
+    dienstanweisungen = _lese_dienstanweisungen()
+    fahrzeuge = _lese_fahrzeuge()
     einsaetze = _lese_einsaetze()
+    patienten = _lese_patienten()
+    sanmat = _lese_sanmat()
     uebergabe = _lese_uebergabe()
+    beschwerden = _lese_beschwerden()
     passagiere = _lese_passagiere()
     telefonnummern = _lese_telefonnummern()
     handys = _lese_handys()
     vorkommnisse = _lese_vorkommnisse()
     workflow = _lese_workflow()
-    beschwerden = _lese_beschwerden()
-    psa = _lese_psa()
-    stellungnahmen = _lese_stellungnahmen()
-    patienten = _lese_patienten()
-    calls = _lese_calls()
-    sanmat = _lese_sanmat()
     notizen = _lese_notizen()
-    dienstanweisungen = _lese_dienstanweisungen()
-    verspaetungen = _lese_verspaetungen()
 
     heute = date.today()
     monat_str = f"{heute.month:02d}.{heute.year}"
@@ -1152,15 +1188,15 @@ def regenerieren() -> str:
     vorkommnisse_jahr = sum(1 for v in vorkommnisse if _im_jahr(v.get("datum")))
     psa_monat = sum(1 for p in psa if _im_monat(p.get("datum")))
     handys_defekt = sum(1 for h in handys["handys"] if h.get("zustand") == "Defekt")
-    notizen_offen = sum(1 for n in notizen if n.get("status") == "offen")
     verspaetungen_monat = sum(1 for v in verspaetungen if _im_monat(v.get("datum")))
     patienten_jahr = sum(1 for p in patienten["patienten"] if _im_jahr(p.get("datum")))
     einsaetze_jahr = sum(1 for e in einsaetze if _im_jahr(e.get("datum")))
     stellungnahmen_jahr = sum(1 for s in stellungnahmen if _im_jahr(s.get("datum_vorfall")))
     uebergabe_offen = sum(1 for p in uebergabe["protokolle"] if p.get("status") == "offen")
     sanmat_knapp = sum(1 for a in sanmat["artikel"] if a["menge"] <= a["min_menge"])
+    notizen_offen = [n for n in notizen if n.get("status") == "offen"]
 
-    dashboard_html = f"""
+    kacheln_html = f"""
 <div class="kacheln">
   <div class="kachel"><div class="kachel-zahl">{mitarbeiter_aktiv}</div><div class="kachel-label">Aktive Mitarbeiter</div></div>
   <div class="kachel"><div class="kachel-zahl">{fahrzeuge_fahrbereit} / {fahrzeuge_gesamt}</div><div class="kachel-label">Fahrzeuge fahrbereit</div></div>
@@ -1170,7 +1206,6 @@ def regenerieren() -> str:
   <div class="kachel"><div class="kachel-zahl">{vorkommnisse_jahr}</div><div class="kachel-label">Vorkommnisse ({heute.year})</div></div>
   <div class="kachel"><div class="kachel-zahl">{psa_monat}</div><div class="kachel-label">PSA-Verstöße ({monat_str})</div></div>
   <div class="kachel kachel-error"><div class="kachel-zahl">{handys_defekt}</div><div class="kachel-label">Defekte Handys</div></div>
-  <div class="kachel kachel-warn"><div class="kachel-zahl">{notizen_offen}</div><div class="kachel-label">Offene Notizen</div></div>
   <div class="kachel"><div class="kachel-zahl">{verspaetungen_monat}</div><div class="kachel-label">Verspätungen ({monat_str})</div></div>
   <div class="kachel"><div class="kachel-zahl">{patienten_jahr}</div><div class="kachel-label">Patienten ({heute.year})</div></div>
   <div class="kachel"><div class="kachel-zahl">{einsaetze_jahr}</div><div class="kachel-label">Einsätze ({heute.year})</div></div>
@@ -1178,40 +1213,42 @@ def regenerieren() -> str:
   <div class="kachel kachel-warn"><div class="kachel-zahl">{uebergabe_offen}</div><div class="kachel-label">Offene Übergabeprotokolle</div></div>
   <div class="kachel kachel-error"><div class="kachel-zahl">{sanmat_knapp}</div><div class="kachel-label">SanMat unter Mindestbestand</div></div>
 </div>"""
+    notizen_tabelle = _tabelle(notizen_offen, [
+        ("Datum", "datum"), ("Titel", "titel"), ("Text", "text"),
+    ], "Keine offenen Notizen.")
+    dashboard_html = kacheln_html + _abschnitt("Offene Notizen", notizen_tabelle)
 
-    tab_inhalte = {
+    inhalte = {
         "dashboard": dashboard_html,
-        "mitarbeiter": _tab_mitarbeiter(mitarbeiter),
+        "mitarbeiter-uebersicht": _tab_mitarbeiter_uebersicht(mitarbeiter),
+        "mitarbeiter-schulungen": _tab_schulungen(schulungen),
+        "mitarbeiter-psa": _tab_psa(psa),
+        "mitarbeiter-verspaetungen": _tab_verspaetungen(verspaetungen),
+        "mitarbeiter-stellungnahmen": _tab_stellungnahmen(stellungnahmen),
+        "mitarbeiter-dienstanweisungen": _tab_dienstanweisungen(dienstanweisungen),
         "fahrzeuge": _tab_fahrzeuge(fahrzeuge),
-        "schulungen": _tab_schulungen(schulungen),
-        "dienstliches": _tab_dienstliches(einsaetze),
+        "dienstliches-einsaetze": _tab_einsaetze(einsaetze),
+        "dienstliches-patienten": _tab_patienten(patienten),
+        "dienstliches-sanmat": _tab_sanmat(sanmat),
         "uebergabe": _tab_uebergabe(uebergabe),
-        "passagiere": _tab_passagiere(passagiere),
-        "telefonnummern": _tab_telefonnummern(telefonnummern),
-        "handys": _tab_handys(handys),
+        "passagiere-beschwerden": _tab_beschwerden(beschwerden),
+        "passagiere-statistik": _tab_passagiere_statistik(passagiere),
+        "telefonnummern-alle": _tab_telefonnummern_alle(telefonnummern),
+        "telefonnummern-kontakte": _tab_telefonnummern_teil(telefonnummern, "kontakte", ["Kontakte"]),
+        "telefonnummern-checkin": _tab_telefonnummern_teil(telefonnummern, "checkin", ["Check-In", "CIC"]),
+        "telefonnummern-intern": _tab_telefonnummern_teil(telefonnummern, "intern", ["Intern", "Gate"]),
+        "handys-uebersicht": _tab_handys_uebersicht(handys["handys"]),
+        "handys-historie": _tab_handys_historie(handys["handys"], handys["historie"]),
         "vorkommnisse": _tab_vorkommnisse(vorkommnisse),
         "workflow": _tab_workflow(workflow),
-        "beschwerden": _tab_beschwerden(beschwerden),
-        "psa": _tab_psa(psa),
-        "stellungnahmen": _tab_stellungnahmen(stellungnahmen),
-        "patienten": _tab_patienten(patienten),
-        "calls": _tab_calls(calls),
-        "sanmat": _tab_sanmat(sanmat),
-        "notizen": _tab_notizen(notizen),
-        "dienstanweisungen": _tab_dienstanweisungen(dienstanweisungen),
-        "verspaetungen": _tab_verspaetungen(verspaetungen),
     }
 
     nav_buttons = "".join(
         f'<button class="nav-btn{" aktiv" if tid == "dashboard" else ""}" id="btn-{tid}" data-tab="{tid}">'
         f'<span class="nav-icon">{icon}</span><span>{_esc(label)}</span></button>'
-        for tid, icon, label in _NAV
+        for tid, icon, label, _sub in _NAV
     )
-    tab_divs = "".join(
-        f'<div class="tab-inhalt{" aktiv" if tid == "dashboard" else ""}" id="tab-{tid}">'
-        f'<h1>{_esc(label)}</h1>{tab_inhalte[tid]}</div>'
-        for tid, _icon, label in _NAV
-    )
+    tab_divs = "".join(_baue_tab(tid, icon, label, sub, inhalte) for tid, icon, label, sub in _NAV)
 
     aktualisiert = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
 
