@@ -42,7 +42,8 @@ import os
 import sqlite3
 import sys
 import threading
-from datetime import date, datetime
+import calendar as _kalendermod
+from datetime import date, datetime, timedelta
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _BASE_DIR)
@@ -52,6 +53,7 @@ _HTML_PATH = os.path.join(_BASE_DIR, "Daten", "Webnesk", "uebersicht.html")
 
 _MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
            "August", "September", "Oktober", "November", "Dezember"]
+_WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
 
 def html_pfad() -> str:
@@ -953,6 +955,76 @@ def _lese_notizen() -> list[dict]:
     return rows
 
 
+# DASHBOARD - zusaetzliche Datenquellen (nachgebildet aus gui/dashboard.py):
+# Kalender mit Termin-/Notiz-Punkten, bevorstehende Fahrzeug-Termine,
+# PAX-Kennzahlen, heutiger Dienstplan.
+
+def _lese_fahrzeug_termine_offen() -> list[dict]:
+    rows = _lese(_cfg.DB_PATH, """
+        SELECT t.faellig_am, t.termin_typ, t.notiz, f.kennzeichen
+        FROM fahrzeug_termine t JOIN fahrzeuge f ON f.id = t.fahrzeug_id
+        WHERE t.erledigt = 0
+        ORDER BY t.faellig_am
+    """)
+    rows.sort(key=lambda r: _parse_datum(r.get("faellig_am")) or date.max)
+    return rows
+
+
+def _lese_dienstplan_heute() -> list[dict]:
+    rows = _lese(_cfg.DB_PATH, """
+        SELECT d.datum, d.start_uhrzeit, d.end_uhrzeit, d.position, d.schicht_typ,
+               m.vorname, m.nachname, m.funktion
+        FROM dienstplan d LEFT JOIN mitarbeiter m ON m.id = d.mitarbeiter_id
+    """)
+    heute = date.today()
+    heutige = [r for r in rows if _parse_datum(r.get("datum")) == heute]
+    heutige.sort(key=lambda r: r.get("start_uhrzeit") or "")
+    return heutige
+
+
+def _pax_kennzahlen() -> tuple[int, int]:
+    rows = _lese(_cfg.DB_PATH, "SELECT datum, pax_zahl FROM tages_pax")
+    heute = date.today()
+    jahr_summe = sum(r["pax_zahl"] for r in rows if (d := _parse_datum(r["datum"])) and d.year == heute.year)
+    gestern = heute - timedelta(days=1)
+    gestern_wert = next((r["pax_zahl"] for r in rows if _parse_datum(r["datum"]) == gestern), 0)
+    return jahr_summe, gestern_wert
+
+
+def _baue_kalender_html(termin_tage: set, notiz_tage: set) -> str:
+    heute = date.today()
+    wochentage = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    kopf = "".join(f"<th>{w}</th>" for w in wochentage)
+    wochen = _kalendermod.Calendar(firstweekday=0).monthdayscalendar(heute.year, heute.month)
+    zeilen = []
+    for woche in wochen:
+        zellen = []
+        for tag in woche:
+            if tag == 0:
+                zellen.append('<td class="leer"></td>')
+                continue
+            d = date(heute.year, heute.month, tag)
+            klasse = "heute" if d == heute else ""
+            punkte = ""
+            if d in termin_tage:
+                punkte += '<span class="punkt punkt-termin"></span>'
+            if d in notiz_tage:
+                punkte += '<span class="punkt punkt-notiz"></span>'
+            zellen.append(f'<td class="{klasse}"><div class="kal-tag">{tag}</div><div class="kal-punkte">{punkte}</div></td>')
+        zeilen.append(f"<tr>{''.join(zellen)}</tr>")
+    monatsname = _MONATE[heute.month - 1]
+    return (f'<div class="kalender-wrapper"><div class="kalender-titel">{monatsname} {heute.year}</div>'
+            f'<table class="kalender"><thead><tr>{kopf}</tr></thead><tbody>{"".join(zeilen)}</tbody></table>'
+            '<div class="kalender-legende"><span class="punkt punkt-termin"></span> Fahrzeug-Termin '
+            '<span class="punkt punkt-notiz"></span> Notiz</div></div>')
+
+
+def _liste_karten(eintraege: list[str], leer_text: str) -> str:
+    if not eintraege:
+        return f'<p class="leer">{_esc(leer_text)}</p>'
+    return "".join(f'<div class="liste-eintrag">{e}</div>' for e in eintraege)
+
+
 # ══════════════════════════════════════════════════════════════════════════
 #  Sidebar-Navigation (oberste Ebene = NAV_ITEMS aus gui/main_window.py,
 #  reduziert um Export-/Admin-/Excel-Module). Vierter Wert = Unter-Tabs
@@ -1064,6 +1136,30 @@ h3.unterabschnitt { font-size:0.92rem; color:var(--tab-aktiv); margin:16px 0 8px
 .hinweis { color:#556; font-size:0.87rem; margin-bottom:10px; }
 .leer { color:#9aa4b2; font-style:italic; }
 .footer { text-align:center; color:#9aa4b2; font-size:0.8rem; padding:18px; }
+.dash-grid { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; }
+.dash-links { flex:3; min-width:340px; display:flex; flex-direction:column; gap:16px; }
+.dash-rechts { flex:2; min-width:280px; display:flex; flex-direction:column; gap:16px; }
+.dash-doppel { display:flex; gap:14px; flex-wrap:wrap; }
+.dash-doppel > div { flex:1; min-width:220px; }
+.uhr-kachel { background:var(--sidebar); border-radius:8px; padding:16px; text-align:center; }
+.uhr-zeit { color:#fff; font-size:2.2rem; font-weight:700; font-variant-numeric:tabular-nums; }
+.uhr-datum { color:#a0b4c8; font-size:0.88rem; margin-top:2px; }
+.kalender-wrapper { background:var(--karte); border:1px solid var(--rand); border-radius:6px; padding:12px; }
+.kalender-titel { font-weight:600; color:var(--sidebar); margin-bottom:8px; text-align:center; }
+table.kalender { width:100%; border-collapse:collapse; }
+table.kalender th { font-size:0.75rem; color:#8892a0; padding:4px; font-weight:600; }
+table.kalender td { text-align:center; padding:4px; border-radius:4px; vertical-align:top; height:38px; }
+table.kalender td.heute { background:var(--blau-hell); font-weight:700; }
+table.kalender td.leer { background:none; }
+.kal-tag { font-size:0.82rem; }
+.kal-punkte { height:8px; }
+.punkt { display:inline-block; width:6px; height:6px; border-radius:50%; margin:0 1px; }
+.punkt-termin { background:#1565c0; }
+.punkt-notiz { background:#2e7d32; }
+.kalender-legende { margin-top:8px; font-size:0.78rem; color:#697180; display:flex; gap:14px; align-items:center; }
+.liste-eintrag { background:var(--karte); border:1px solid var(--rand); border-radius:4px; padding:8px 10px; margin-bottom:6px; font-size:0.85rem; }
+.liste-eintrag .titel { font-weight:600; color:var(--sidebar); }
+.liste-eintrag .neben { color:#697180; font-size:0.78rem; }
 """
 
 _JS = """
@@ -1123,6 +1219,16 @@ _webneskZiele.forEach(function(zielId){
 document.querySelectorAll('.akk-kopf').forEach(function(btn){
   btn.addEventListener('click', function(){ btn.parentElement.classList.toggle('akk-offen'); });
 });
+
+function _webneskUhrTick() {
+  var el = document.getElementById('webnesk-uhr-zeit');
+  if (!el) return;
+  var jetzt = new Date();
+  function pad(n){ return n.toString().padStart(2, '0'); }
+  el.textContent = pad(jetzt.getHours()) + ':' + pad(jetzt.getMinutes()) + ':' + pad(jetzt.getSeconds());
+}
+setInterval(_webneskUhrTick, 1000);
+_webneskUhrTick();
 """
 
 
@@ -1196,6 +1302,59 @@ def regenerieren() -> str:
     sanmat_knapp = sum(1 for a in sanmat["artikel"] if a["menge"] <= a["min_menge"])
     notizen_offen = [n for n in notizen if n.get("status") == "offen"]
 
+    # ── Dashboard: Nachbau der echten gui/dashboard.py-Sektionen ──────────
+    fahrzeug_termine = _lese_fahrzeug_termine_offen()
+    dienstplan_heute = _lese_dienstplan_heute()
+    pax_jahr, pax_gestern = _pax_kennzahlen()
+    notizen_aktiv = [n for n in notizen if n.get("status") != "erledigt"]
+
+    termin_tage = {d for r in fahrzeug_termine
+                   if (d := _parse_datum(r.get("faellig_am"))) and d.year == heute.year and d.month == heute.month}
+    notiz_tage = {d for r in notizen
+                  if (d := _parse_datum(r.get("datum"))) and d.year == heute.year and d.month == heute.month}
+    kalender_html = _baue_kalender_html(termin_tage, notiz_tage)
+
+    termin_karten = [
+        f'<div class="titel">{_esc(t["kennzeichen"])} – {_esc(t.get("termin_typ") or "Termin")}</div>'
+        f'<div class="neben">Fällig: {_esc(t.get("faellig_am") or "-")}'
+        f'{" · " + _esc(t["notiz"]) if t.get("notiz") else ""}</div>'
+        for t in fahrzeug_termine[:8]
+    ]
+    termin_liste_html = _liste_karten(termin_karten, "Keine bevorstehenden Fahrzeug-Termine.")
+
+    notizen_karten = [
+        f'<div class="titel">{_esc(n.get("titel") or "-")}</div>'
+        f'<div class="neben">{_esc(n.get("datum") or "")} {_badge(n.get("status"))}</div>'
+        f'<div class="neben">{_esc((n.get("text") or "")[:120])}</div>'
+        for n in notizen_aktiv[:8]
+    ]
+    notizen_liste_html = _liste_karten(notizen_karten, "Keine aktiven Notizen.")
+
+    ma_namen_sch = {m["id"]: f'{m["vorname"]} {m["nachname"]}' for m in schulungen["mitarbeiter"]}
+    bald_liste = sorted(
+        (e for e in schulungen["eintraege"] if e["anzeige_status"] == "bald ablaufend"),
+        key=lambda e: _parse_datum(e.get("gueltig_bis")) or date.max
+    )[:8]
+    schulung_karten = [
+        f'<div class="titel">{_esc(ma_namen_sch.get(e["mitarbeiter_id"], "?"))}</div>'
+        f'<div class="neben">{_esc(e["schulungstyp"])} · gültig bis {_esc(e.get("gueltig_bis") or "-")}</div>'
+        for e in bald_liste
+    ]
+    schulung_liste_html = _liste_karten(schulung_karten, "Keine Schulungen bald ablaufend.")
+
+    wochentag = _WOCHENTAGE[heute.weekday()]
+    uhr_html = ('<div class="uhr-kachel"><div class="uhr-zeit" id="webnesk-uhr-zeit">--:--:--</div>'
+                f'<div class="uhr-datum">{wochentag}, {heute.strftime("%d.%m.%Y")}</div></div>')
+    pax_html = (f'<div class="kacheln"><div class="kachel"><div class="kachel-zahl">{pax_jahr:,}</div>'
+                f'<div class="kachel-label">PAX {heute.year}</div></div>'
+                f'<div class="kachel"><div class="kachel-zahl">{pax_gestern:,}</div>'
+                f'<div class="kachel-label">PAX Vortag</div></div></div>').replace(",", ".")
+    dienstplan_tabelle = _tabelle(dienstplan_heute, [
+        ("Kategorie", "funktion"),
+        ("Name", lambda r: f'{_esc(r.get("vorname") or "")} {_esc(r.get("nachname") or "")}'),
+        ("Dienst", "schicht_typ"), ("Von", "start_uhrzeit"), ("Bis", "end_uhrzeit"),
+    ], "Kein Dienstplan für heute hinterlegt.")
+
     kacheln_html = f"""
 <div class="kacheln">
   <div class="kachel"><div class="kachel-zahl">{mitarbeiter_aktiv}</div><div class="kachel-label">Aktive Mitarbeiter</div></div>
@@ -1213,10 +1372,25 @@ def regenerieren() -> str:
   <div class="kachel kachel-warn"><div class="kachel-zahl">{uebergabe_offen}</div><div class="kachel-label">Offene Übergabeprotokolle</div></div>
   <div class="kachel kachel-error"><div class="kachel-zahl">{sanmat_knapp}</div><div class="kachel-label">SanMat unter Mindestbestand</div></div>
 </div>"""
-    notizen_tabelle = _tabelle(notizen_offen, [
-        ("Datum", "datum"), ("Titel", "titel"), ("Text", "text"),
-    ], "Keine offenen Notizen.")
-    dashboard_html = kacheln_html + _abschnitt("Offene Notizen", notizen_tabelle)
+
+    dashboard_html = f"""
+<div class="dash-grid">
+  <div class="dash-links">
+    {kalender_html}
+    <div class="dash-doppel">
+      <div>{_abschnitt("Bevorstehende Fahrzeug-Termine", termin_liste_html)}</div>
+      <div>{_abschnitt("Schulungen – bald ablaufend", schulung_liste_html)}</div>
+    </div>
+    {_abschnitt("Eigene Notizen", notizen_liste_html)}
+  </div>
+  <div class="dash-rechts">
+    {uhr_html}
+    {pax_html}
+    {_abschnitt("Heutiger Dienstplan", dienstplan_tabelle)}
+  </div>
+</div>
+{_abschnitt("Weitere Kennzahlen", kacheln_html)}
+"""
 
     inhalte = {
         "dashboard": dashboard_html,
