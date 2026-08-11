@@ -86,6 +86,11 @@ def _push(table: str, row_id: int) -> None:
             push_row(DB_PFAD, table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -150,6 +155,11 @@ def eintrag_loeschen(row_id: int) -> None:
     try:
         from database.turso_sync import push_delete
         push_delete(DB_PFAD, "stellungnahmen", row_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     try:

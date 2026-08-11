@@ -408,10 +408,20 @@ def main():
             print("[INFO] App läuft weiter mit lokalen Datenbanken.")
 
         # WebNesk: Übersichtsseite auf den aktuellen Stand bringen (Basis-Snapshot;
-        # danach hält sich die Seite über die _push()-Hooks selbst aktuell)
+        # danach hält sich die Seite über die _push()-Hooks selbst aktuell).
+        # Zusätzlich ein Sicherheitsnetz-Timer für die wenigen Module ohne eigene
+        # Turso-Anbindung (SanMat, Workflow, Notizen, Dienstanweisungen, Passagiere),
+        # damit auch diese spätestens alle 5 Minuten nachgezogen werden.
         try:
             from functions.webnesk_export import trigger_regenerierung
+
+            def _webnesk_sicherheitsnetz():
+                while True:
+                    time.sleep(300)
+                    trigger_regenerierung()
+
             trigger_regenerierung()
+            threading.Thread(target=_webnesk_sicherheitsnetz, daemon=True).start()
         except Exception as e:
             print(f"[WARNUNG] WebNesk-Export fehlgeschlagen: {e}")
 

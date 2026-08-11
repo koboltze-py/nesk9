@@ -57,6 +57,11 @@ def _push(table: str, row_id: int) -> None:
             push_row(str(_DB_PFAD), table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def _init_db() -> None:

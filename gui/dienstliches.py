@@ -187,6 +187,15 @@ def _push_pat(table: str, row_id: int) -> None:
             push_row(_PATIENTEN_DB_PFAD, table, dict(row))
     except Exception:
         pass
+    _regeneriere_webnesk()
+
+
+def _regeneriere_webnesk() -> None:
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def patient_speichern(daten: dict, verbrauchsmaterial: list[dict]) -> int:
@@ -409,6 +418,7 @@ def patient_loeschen(row_id: int) -> None:
         push_delete(_PATIENTEN_DB_PFAD, "patienten", row_id)
     except Exception:
         pass
+    _regeneriere_webnesk()
 
 
 def lade_patienten(
@@ -538,6 +548,7 @@ def _push_ein(table: str, row_id: int) -> None:
             push_row(_EINSATZ_DB_PFAD, table, dict(row))
     except Exception:
         pass
+    _regeneriere_webnesk()
 
 
 def einsatz_speichern(daten: dict) -> int:
@@ -636,6 +647,7 @@ def einsatz_loeschen(row_id: int) -> None:
         push_delete(_EINSATZ_DB_PFAD, "einsaetze", row_id)
     except Exception:
         pass
+    _regeneriere_webnesk()
 
 
 def lade_einsaetze(

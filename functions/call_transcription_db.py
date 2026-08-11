@@ -27,6 +27,11 @@ def _push(table: str, row_id: int) -> None:
             push_row(_DB_PATH, table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def init_db():
@@ -205,6 +210,11 @@ def loeschen(record_id: int):
     try:
         from database.turso_sync import push_delete
         push_delete(_DB_PATH, "call_logs", record_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
 

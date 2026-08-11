@@ -29,6 +29,11 @@ def _push(table: str, row_id: int) -> None:
             push_row(str(_DB_PFAD), table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def _init_db():
@@ -109,6 +114,11 @@ def psa_loeschen(entry_id: int):
     try:
         from database.turso_sync import push_delete
         push_delete(str(_DB_PFAD), "psa_verstoss", entry_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
 

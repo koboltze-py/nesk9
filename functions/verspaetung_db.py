@@ -123,6 +123,11 @@ def verspaetung_loeschen(entry_id: int):
         push_delete(str(_DB_PFAD), "verspaetungen", entry_id)
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 
 def lade_verspaetungen(

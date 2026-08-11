@@ -21,6 +21,11 @@ def _push_ue(table: str, row_id: int) -> None:
             push_row(_NESK3_DB_PATH, table, dict(row))
     except Exception:
         pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
+    except Exception:
+        pass
 
 # ── Erstellen ──────────────────────────────────────────────────────────────────
 
@@ -155,6 +160,11 @@ def loesche_protokoll(protokoll_id: int) -> bool:
     try:
         from database.turso_sync import push_delete
         push_delete(_NESK3_DB_PATH, "uebergabe_protokolle", protokoll_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return result
@@ -349,6 +359,11 @@ def loesche_protokolle_bulk(ids: list) -> int:
         from database.turso_sync import push_delete
         for row_id in ids:
             push_delete(_NESK3_DB_PATH, "uebergabe_protokolle", row_id)
+    except Exception:
+        pass
+    try:
+        from functions.webnesk_export import trigger_regenerierung
+        trigger_regenerierung()
     except Exception:
         pass
     return count
