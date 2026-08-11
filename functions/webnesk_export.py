@@ -457,9 +457,13 @@ def _lese_fahrzeuge() -> dict:
     fahrzeuge = _lese(_cfg.DB_PATH,
         "SELECT id, kennzeichen, typ, marke, modell, baujahr, tuev_datum, notizen "
         "FROM fahrzeuge WHERE aktiv=1 ORDER BY kennzeichen")
+    # ORDER BY braucht "id DESC" als Tiebreaker: mehrere Status-Einträge können
+    # dasselbe "von"-Datum haben (z.B. mehrfache Änderung am selben Tag) - ohne
+    # Tiebreaker liefert SQLite dafür keine garantierte Reihenfolge, wodurch der
+    # "aktuelle" Status (erste Zeile je Fahrzeug) zufällig falsch sein konnte.
     status = _lese(_cfg.DB_PATH,
         "SELECT fahrzeug_id, status, von, bis, grund FROM fahrzeug_status "
-        "ORDER BY fahrzeug_id, von DESC")
+        "ORDER BY fahrzeug_id, von DESC, id DESC")
     schaeden = _lese(_cfg.DB_PATH,
         "SELECT fahrzeug_id, datum, beschreibung, schwere, kommentar, behoben "
         "FROM fahrzeug_schaeden ORDER BY fahrzeug_id, datum DESC")
