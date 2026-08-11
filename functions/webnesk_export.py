@@ -7,6 +7,14 @@ Kein Server, kein Turso: liest ausschließlich aus den lokalen SQLite-Datenbanke
 dieses PCs und schreibt eine einzelne, in sich geschlossene HTML-Datei, die
 direkt per Doppelklick / file:// im Browser geöffnet werden kann.
 
+Design und Filter sind an die Desktop-App angelehnt:
+  - Sidebar/Farben: SAP-Fiori-Palette aus config.py (FIORI_*), Sidebar-Look wie
+    gui/main_window.py SidebarButton.
+  - Filter je Modul entsprechen den tatsächlichen Filtern der jeweiligen GUI
+    (Jahr/Monat-Dropdowns, Status/Kategorie/Typ-Dropdowns, Suchfeld) - die
+    Optionslisten werden dynamisch aus den vorhandenen Daten abgeleitet, damit
+    sie nie veralten.
+
 Ausgenommen sind bewusst: Module deren einziger Zweck das Erzeugen eines Exports
 ist (Dienstplan-Export, Bericht-Export, Code 19, Backup, Einstellungen) sowie
 Excel-/Dateisystem-basierte Module ohne strukturierte DB (Aufgaben, Checklisten,
@@ -33,7 +41,8 @@ import config as _cfg  # noqa: E402
 
 _HTML_PATH = os.path.join(_BASE_DIR, "Daten", "Webnesk", "uebersicht.html")
 
-_HEUTE = None  # wird pro regenerieren()-Lauf gesetzt (Testbarkeit/Konsistenz)
+_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
+           "August", "September", "Oktober", "November", "Dezember"]
 
 
 def html_pfad() -> str:
@@ -73,6 +82,13 @@ def _parse_datum(value):
         return None
 
 
+def _jahr_monat(datum_wert) -> tuple[str, str]:
+    d = _parse_datum(datum_wert)
+    if d is None:
+        return "", ""
+    return str(d.year), f"{d.month:02d}"
+
+
 def _bool(value) -> bool:
     """DB-Wahrheitswerte robust interpretieren (u.a. String-'0'-Truthy-Falle)."""
     return str(value).strip().lower() not in ("", "0", "none", "null", "false")
@@ -108,7 +124,7 @@ _OK = {"aktiv", "fahrbereit", "gültig", "erledigt", "abgeschlossen", "ja",
 _WARN = {"bald ablaufend", "in bearbeitung", "offen", "ausstehend", "mittel",
          "werkstatt", "reserve", "beurlaubt", "gering"}
 _AUS = {"abgelaufen", "defekt", "inaktiv", "ausser_dienst", "außer betrieb",
-        "hoch", "verloren", "nein", "schwer", "0"}
+        "hoch", "kritisch", "verloren", "nein", "schwer", "abgewiesen", "0"}
 
 
 def _badge_klasse(text) -> str:
@@ -130,41 +146,36 @@ def _badge(text, klasse: str | None = None) -> str:
 
 
 def _tabelle(rows: list[dict], spalten: list[tuple[str, object]],
-             leer_text: str = "Keine Einträge gefunden.") -> str:
+             leer_text: str = "Keine Einträge gefunden.",
+             row_attrs=None) -> str:
     """spalten: Liste von (Label, Key). Key ist entweder ein dict-Schlüssel
-    (wird escaped dargestellt) oder eine Funktion row->HTML (bereits fertiges HTML)."""
+    (wird escaped dargestellt) oder eine Funktion row->HTML (bereits fertiges HTML).
+    row_attrs: optionale Funktion row->dict für zusätzliche data-*-Attribute (Filter)."""
     kopf = "".join(f"<th>{_esc(l)}</th>" for l, _ in spalten)
     zeilen = []
     for r in rows:
+        attrs = row_attrs(r) if row_attrs else {}
+        attr_str = "".join(f' data-{k}="{_esc(v)}"' for k, v in attrs.items() if v not in (None, ""))
         zellen = []
         for _, key in spalten:
             wert = key(r) if callable(key) else _esc(r.get(key, ""))
             zellen.append(f"<td>{wert}</td>")
-        zeilen.append(f"<tr>{''.join(zellen)}</tr>")
+        zeilen.append(f"<tr{attr_str}>{''.join(zellen)}</tr>")
     body = "".join(zeilen) or f'<tr><td colspan="{len(spalten)}">{_esc(leer_text)}</td></tr>'
     return f'<table class="tabelle"><thead><tr>{kopf}</tr></thead><tbody>{body}</tbody></table>'
 
 
-def _suchfeld(ziel_id: str, platzhalter: str = "Suchen …") -> str:
-    return (f'<input type="text" class="suche" data-ziel="{ziel_id}" '
-            f'placeholder="{_esc(platzhalter)}">')
-
-
-def _filterleiste(ziel_id: str, optionen: list[str]) -> str:
-    chips = [f'<a href="#" class="filter-chip aktiv" data-filter="alle">Alle</a>']
-    for opt in optionen:
-        chips.append(f'<a href="#" class="filter-chip" data-filter="{_esc(opt)}">{_esc(opt)}</a>')
-    return f'<div class="filter-leiste" data-ziel="{ziel_id}">{"".join(chips)}</div>'
-
-
-def _akkordeon(gruppen: list[tuple[str, str]], leer_text: str = "Keine Einträge.") -> str:
-    """gruppen: Liste von (Kopf-HTML, Detail-HTML) - eine Zeile pro aufklappbarer Gruppe."""
+def _akkordeon(gruppen: list, leer_text: str = "Keine Einträge.") -> str:
+    """gruppen: Liste von (Kopf-HTML, Detail-HTML) oder (Kopf-HTML, Detail-HTML, attrs-dict)."""
     if not gruppen:
         return f'<p class="leer">{_esc(leer_text)}</p>'
     teile = ['<div class="akkordeon">']
-    for kopf, inhalt in gruppen:
+    for g in gruppen:
+        kopf, inhalt = g[0], g[1]
+        attrs = g[2] if len(g) > 2 else {}
+        attr_str = "".join(f' data-{k}="{_esc(v)}"' for k, v in (attrs or {}).items() if v not in (None, ""))
         teile.append(
-            '<div class="akk-item">'
+            f'<div class="akk-item"{attr_str}>'
             f'<button type="button" class="akk-kopf"><span class="akk-kopf-text">{kopf}</span>'
             '<span class="akk-pfeil">▸</span></button>'
             f'<div class="akk-inhalt">{inhalt}</div>'
@@ -176,6 +187,48 @@ def _akkordeon(gruppen: list[tuple[str, str]], leer_text: str = "Keine Einträge
 
 def _abschnitt(titel: str, html: str) -> str:
     return f'<h3 class="unterabschnitt">{_esc(titel)}</h3>{html}'
+
+
+def _dropdown(ziel_id: str, feld: str, label: str, optionen: list[str],
+              anzeige: dict | None = None) -> str:
+    """Baut ein <select>-Filter-Dropdown. optionen = tatsächlich vorkommende Werte
+    (dynamisch aus den Daten), anzeige = optionale {wert: anzeigetext}-Zuordnung."""
+    if not optionen:
+        return ""
+    opts = "".join(
+        f'<option value="{_esc(o)}">{_esc((anzeige or {}).get(o, o))}</option>'
+        for o in optionen
+    )
+    return (f'<select class="filter-dropdown" data-ziel="{ziel_id}" data-feld="{feld}">'
+            f'<option value="">{_esc(label)} (alle)</option>{opts}</select>')
+
+
+def _jahr_monat_dropdowns(ziel_id: str, jahre: list[str]) -> str:
+    jahr_opts = "".join(f'<option value="{j}">{j}</option>' for j in jahre)
+    monat_opts = "".join(f'<option value="{i + 1:02d}">{m}</option>' for i, m in enumerate(_MONATE))
+    return (f'<select class="filter-dropdown" data-ziel="{ziel_id}" data-feld="jahr">'
+            f'<option value="">Jahr (alle)</option>{jahr_opts}</select>'
+            f'<select class="filter-dropdown" data-ziel="{ziel_id}" data-feld="monat">'
+            f'<option value="">Monat (alle)</option>{monat_opts}</select>')
+
+
+def _suchfeld(ziel_id: str, platzhalter: str = "Suchen …") -> str:
+    return (f'<input type="text" class="suche" data-ziel="{ziel_id}" '
+            f'placeholder="{_esc(platzhalter)}">')
+
+
+def _filterzeile(*teile: str) -> str:
+    return f'<div class="filterzeile">{"".join(t for t in teile if t)}</div>'
+
+
+def _distinct(rows: list[dict], feld: str) -> list[str]:
+    werte = sorted({str(r[feld]) for r in rows if r.get(feld)})
+    return werte
+
+
+def _jahre_aus(rows: list[dict], datum_feld: str) -> list[str]:
+    jahre = sorted({j for r in rows if (j := _jahr_monat(r.get(datum_feld))[0])}, reverse=True)
+    return jahre
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -192,15 +245,23 @@ def _lese_mitarbeiter() -> list[dict]:
 
 
 def _tab_mitarbeiter(rows: list[dict]) -> str:
+    ziel = "tabelle-mitarbeiter"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Name, Position, Abteilung …"),
+        _dropdown(ziel, "status", "Status", _distinct(rows, "status")),
+        _dropdown(ziel, "funktion", "Funktion", _distinct(rows, "funktion")),
+        _dropdown(ziel, "abteilung", "Abteilung", _distinct(rows, "abteilung")),
+    )
     tabelle = _tabelle(rows, [
         ("Nachname", "nachname"), ("Vorname", "vorname"),
         ("Personalnr.", "personalnummer"), ("Funktion", "funktion"),
         ("Position", "position"), ("Abteilung", "abteilung"),
         ("Status", lambda r: _badge(r.get("status"))),
         ("Eintritt", "eintrittsdatum"),
-    ], "Keine Mitarbeiter gefunden.")
-    return (_suchfeld("tab-mitarbeiter", "Suche nach Name, Position, Abteilung …")
-            + f'<div id="tabelle-mitarbeiter">{tabelle}</div>')
+    ], "Keine Mitarbeiter gefunden.", row_attrs=lambda r: {
+        "status": r.get("status"), "funktion": r.get("funktion"), "abteilung": r.get("abteilung"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -234,10 +295,12 @@ def _tab_fahrzeuge(daten: dict) -> str:
     for t in daten["termine"]:
         by_termine.setdefault(t["fahrzeug_id"], []).append(t)
 
+    aktuelle_status = []
     gruppen = []
     for f in daten["fahrzeuge"]:
         fid = f["id"]
         aktueller_status = by_status.get(fid, [{}])[0].get("status", "unbekannt") if by_status.get(fid) else "unbekannt"
+        aktuelle_status.append(aktueller_status)
         kopf = (f'{_esc(f["kennzeichen"])} '
                 f'<span class="akk-neben">{_esc(f.get("typ") or "")} '
                 f'{_esc(f.get("marke") or "")} {_esc(f.get("modell") or "")}</span> '
@@ -259,9 +322,14 @@ def _tab_fahrzeuge(daten: dict) -> str:
         detail += _abschnitt("Fahrzeugdaten", _tabelle([f], [
             ("Baujahr", "baujahr"), ("TÜV fällig", "tuev_datum"), ("Notizen", "notizen"),
         ]))
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-fahrzeuge", "Suche nach Kennzeichen, Typ …")
-            + f'<div id="tabelle-fahrzeuge">{_akkordeon(gruppen, "Keine Fahrzeuge gefunden.")}</div>')
+        gruppen.append((kopf, detail, {"status": aktueller_status}))
+
+    ziel = "tabelle-fahrzeuge"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Kennzeichen, Typ …"),
+        _dropdown(ziel, "status", "Status", sorted(set(aktuelle_status))),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Fahrzeuge gefunden.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -292,6 +360,7 @@ def _tab_schulungen(daten: dict) -> str:
     for e in daten["eintraege"]:
         by_ma.setdefault(e["mitarbeiter_id"], []).append(e)
 
+    schulungstypen = sorted({e["schulungstyp"] for e in daten["eintraege"] if e.get("schulungstyp")})
     gruppen = []
     for m in daten["mitarbeiter"]:
         eintraege = by_ma.get(m["id"], [])
@@ -302,17 +371,26 @@ def _tab_schulungen(daten: dict) -> str:
                 f'{_badge(f"{n_ab} abgelaufen", "aus") if n_ab else ""} '
                 f'{_badge(f"{n_bald} bald ablaufend", "warn") if n_bald else ""}')
         eintraege_sortiert = sorted(eintraege, key=lambda e: e["schulungstyp"] or "")
+        typen_vorhanden = " ".join(sorted({e["schulungstyp"] or "" for e in eintraege}))
         detail = _tabelle(eintraege_sortiert, [
             ("Schulungsart", "schulungstyp"), ("Absolviert", "datum_absolviert"),
             ("Gültig bis", "gueltig_bis"),
             ("Status", lambda r: _badge(r["anzeige_status"])),
         ], "Keine Schulungseinträge.")
-        gruppen.append(((n_ab * 1000 + n_bald, kopf, detail)))
+        gruppen.append((n_ab * 1000 + n_bald, kopf, detail,
+                         {"status": "abgelaufen" if n_ab else ("bald ablaufend" if n_bald else "gültig"),
+                          "schulungstyp": typen_vorhanden}))
 
     gruppen.sort(key=lambda g: -g[0])
-    gruppen_html = [(k, d) for _, k, d in gruppen]
-    return (_suchfeld("tab-schulungen", "Suche nach Mitarbeiter …")
-            + f'<div id="tabelle-schulungen">{_akkordeon(gruppen_html, "Keine Mitarbeiter gefunden.")}</div>')
+    gruppen_html = [(k, d, a) for _, k, d, a in gruppen]
+
+    ziel = "tabelle-schulungen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _dropdown(ziel, "status", "Status", ["gültig", "bald ablaufend", "abgelaufen", "läuft nicht ab"]),
+        _dropdown(ziel, "schulungstyp", "Schulungsart", schulungstypen),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen_html, "Keine Mitarbeiter gefunden.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -328,14 +406,18 @@ def _lese_einsaetze() -> list[dict]:
 
 
 def _tab_dienstliches(rows: list[dict]) -> str:
+    ziel = "tabelle-dienstliches"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Stichwort, Ort, Personal …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+    )
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Uhrzeit", "uhrzeit"), ("Stichwort", "einsatzstichwort"),
         ("Ort", "ort"), ("Fahrzeug", "fahrzeug"), ("Personal", "personal"),
         ("Patienten", "patienten_anzahl"), ("Maßnahmen", "massnahmen"),
         ("Besonderheiten", "besonderheiten"),
-    ], "Keine Einsätze erfasst.")
-    return (_suchfeld("tab-dienstliches", "Suche nach Stichwort, Ort, Personal …")
-            + f'<div id="tabelle-dienstliches">{tabelle}</div>')
+    ], "Keine Einsätze erfasst.", row_attrs=lambda r: dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))))
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -394,9 +476,15 @@ def _tab_uebergabe(daten: dict) -> str:
             ("Mitarbeiter", "mitarbeiter"), ("Dienstbeginn", "dienstbeginn"),
             ("Verspätung (min)", "verspaetung_min"), ("Grund", "grund"),
         ], "Keine Einträge."))
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-uebergabe", "Suche nach Datum, Ersteller …")
-            + f'<div id="tabelle-uebergabe">{_akkordeon(gruppen, "Keine Übergabeprotokolle gefunden.")}</div>')
+        gruppen.append((kopf, detail, {"schicht_typ": p.get("schicht_typ"), "status": p.get("status")}))
+
+    ziel = "tabelle-uebergabe"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Datum, Ersteller …"),
+        _dropdown(ziel, "schicht_typ", "Schicht", ["tagdienst", "nachtdienst"]),
+        _dropdown(ziel, "status", "Status", ["offen", "abgeschlossen"]),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Übergabeprotokolle gefunden.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -415,10 +503,12 @@ def _tab_passagiere(rows: list[dict]) -> str:
     gesamt_ein = sum(r["einsaetze_zahl"] for r in rows)
     hinweis = (f'<p class="hinweis">Summe der letzten {len(rows)} erfassten Tage: '
                f'{gesamt_pax:,} Passagiere · {gesamt_ein:,} Einsätze</p>').replace(",", ".")
+    ziel = "tabelle-passagiere"
+    filter_html = _filterzeile(_jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")))
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Passagiere", "pax_zahl"), ("Einsätze", "einsaetze_zahl"),
-    ], "Keine Tageszahlen erfasst.")
-    return hinweis + f'<div id="tabelle-passagiere">{tabelle}</div>'
+    ], "Keine Tageszahlen erfasst.", row_attrs=lambda r: dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))))
+    return hinweis + filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -432,12 +522,17 @@ def _lese_telefonnummern() -> list[dict]:
 
 
 def _tab_telefonnummern(rows: list[dict]) -> str:
+    ziel = "tabelle-telefonnummern"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Name, Nummer …"),
+        _dropdown(ziel, "sheet", "Quelle", _distinct(rows, "sheet")),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(rows, "kategorie")),
+    )
     tabelle = _tabelle(rows, [
         ("Kategorie", "kategorie"), ("Bezeichnung", "bezeichnung"), ("Nummer", "nummer"),
         ("E-Mail", "email"), ("Bemerkung", "bemerkung"),
-    ], "Keine Telefonnummern erfasst.")
-    return (_suchfeld("tab-telefonnummern", "Suche nach Name, Nummer …")
-            + f'<div id="tabelle-telefonnummern">{tabelle}</div>')
+    ], "Keine Telefonnummern erfasst.", row_attrs=lambda r: {"sheet": r.get("sheet"), "kategorie": r.get("kategorie")})
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -476,9 +571,15 @@ def _tab_handys(daten: dict) -> str:
             ("Feld", "feld"), ("Alter Wert", "alter_wert"), ("Neuer Wert", "neuer_wert"),
             ("Von", "benutzer"), ("Am", "geaendert_am"),
         ], "Keine Änderungen erfasst."))
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-handys", "Suche nach Inventarnummer, Standort …")
-            + f'<div id="tabelle-handys">{_akkordeon(gruppen, "Keine Handys erfasst.")}</div>')
+        gruppen.append((kopf, detail, {"zustand": h.get("zustand"), "standort": h.get("standort")}))
+
+    ziel = "tabelle-handys"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Inventarnummer, Standort …"),
+        _dropdown(ziel, "zustand", "Zustand", _distinct(daten["handys"], "zustand")),
+        _dropdown(ziel, "standort", "Standort", _distinct(daten["handys"], "standort")),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Handys erfasst.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -507,9 +608,17 @@ def _tab_vorkommnisse(rows: list[dict]) -> str:
         if chronologie:
             eintraege = "".join(f'<li>{_esc(c if isinstance(c, str) else json.dumps(c, ensure_ascii=False))}</li>' for c in chronologie)
             detail += _abschnitt("Chronologie", f'<ul class="chronologie">{eintraege}</ul>')
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-vorkommnisse", "Suche nach Flug, Typ, Ort …")
-            + f'<div id="tabelle-vorkommnisse">{_akkordeon(gruppen, "Keine Vorkommnisse erfasst.")}</div>')
+        jahr, monat = _jahr_monat(v.get("datum"))
+        gruppen.append((kopf, detail, {"typ": v.get("typ"), "bereich": v.get("bereich"), "jahr": jahr, "monat": monat}))
+
+    ziel = "tabelle-vorkommnisse"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Flug, Typ, Ort …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "typ", "Typ", _distinct(rows, "typ")),
+        _dropdown(ziel, "bereich", "Bereich", _distinct(rows, "bereich")),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Vorkommnisse erfasst.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -524,13 +633,21 @@ def _lese_workflow() -> list[dict]:
 
 
 def _tab_workflow(rows: list[dict]) -> str:
+    ziel = "tabelle-workflow"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Datum, Datei …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "abgeglichen", "Carmen-Abgleich", ["Ja", "Offen"]),
+    )
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Stärkemeldung", "sm_datei"), ("Dienstplan", "dp_datei"),
         ("Carmen abgeglichen", lambda r: _badge("Ja" if _bool(r.get("abgeglichen_carmen")) else "Offen")),
         ("Notiz", "notiz"),
-    ], "Keine Abgleich-Einträge erfasst.")
-    return (_suchfeld("tab-workflow", "Suche nach Datum, Datei …")
-            + f'<div id="tabelle-workflow">{tabelle}</div>')
+    ], "Keine Abgleich-Einträge erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))),
+        "abgeglichen": "Ja" if _bool(r.get("abgeglichen_carmen")) else "Offen",
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -556,7 +673,7 @@ def _tab_beschwerden(daten: dict) -> str:
     for b in daten["beschwerden"]:
         kopf = (f'{_esc(b.get("datum_eingang") or "")} '
                 f'<span class="akk-neben">{_esc(b.get("kategorie") or "")} · {_esc(b.get("betroffener") or "")}</span> '
-                f'{_badge(b.get("prioritaet"), "warn" if b.get("prioritaet") == "Hoch" else None)} '
+                f'{_badge(b.get("prioritaet"))} '
                 f'{_badge(b.get("status"))}')
         detail = _tabelle([b], [("Quelle", "quelle"), ("Beschwerdeführer", "name_beschwerdefuehrer")])
         detail += _abschnitt("Beschwerdetext", f'<p class="freitext">{_esc(b.get("originaltext") or "-")}</p>')
@@ -565,10 +682,18 @@ def _tab_beschwerden(daten: dict) -> str:
             ("Datum", "datum"), ("Empfänger", "empfaenger"),
             ("Betreff", "betreff"), ("Antwort", "antworttext"),
         ], "Keine Antworten erfasst."))
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-beschwerden", "Suche nach Kategorie, Betroffener …")
-            + _filterleiste("tabelle-beschwerden", ["Offen", "In Bearbeitung", "Erledigt"])
-            + f'<div id="tabelle-beschwerden">{_akkordeon(gruppen, "Keine Beschwerden erfasst.")}</div>')
+        gruppen.append((kopf, detail, {
+            "status": b.get("status"), "prioritaet": b.get("prioritaet"), "kategorie": b.get("kategorie"),
+        }))
+
+    ziel = "tabelle-beschwerden"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Kategorie, Betroffener …"),
+        _dropdown(ziel, "status", "Status", _distinct(daten["beschwerden"], "status")),
+        _dropdown(ziel, "prioritaet", "Priorität", _distinct(daten["beschwerden"], "prioritaet")),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["beschwerden"], "kategorie")),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Beschwerden erfasst.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -583,17 +708,31 @@ def _lese_psa() -> list[dict]:
 
 
 def _tab_psa(rows: list[dict]) -> str:
+    ziel = "tabelle-psa"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "psa_typ", "PSA-Typ", _distinct(rows, "psa_typ")),
+    )
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("PSA-Typ", "psa_typ"),
         ("Bemerkung", "bemerkung"), ("Aufgenommen von", "aufgenommen_von"),
-    ], "Keine PSA-Verstöße erfasst.")
-    return (_suchfeld("tab-psa", "Suche nach Mitarbeiter …")
-            + f'<div id="tabelle-psa">{tabelle}</div>')
+    ], "Keine PSA-Verstöße erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "psa_typ": r.get("psa_typ"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
 #  STELLUNGNAHMEN  (stellungnahmen.db)
 # ══════════════════════════════════════════════════════════════════════════
+
+_ART_ANZEIGE = {
+    "flug": "✈️ Flug-Vorfall",
+    "beschwerde": "🗣️ Passagierbeschwerde",
+    "nicht_mitgeflogen": "🚶 Nicht mitgeflogen",
+}
+
 
 def _lese_stellungnahmen() -> list[dict]:
     rows = _lese("stellungnahmen.db",
@@ -604,14 +743,21 @@ def _lese_stellungnahmen() -> list[dict]:
 
 
 def _tab_stellungnahmen(rows: list[dict]) -> str:
+    ziel = "tabelle-stellungnahmen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter, Flugnummer …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum_vorfall")),
+        _dropdown(ziel, "art", "Art", _distinct(rows, "art"), _ART_ANZEIGE),
+    )
     tabelle = _tabelle(rows, [
         ("Vorfall am", "datum_vorfall"), ("Verfasst am", "verfasst_am"),
-        ("Mitarbeiter", "mitarbeiter"), ("Art", lambda r: _badge(r.get("art"), "info")),
+        ("Mitarbeiter", "mitarbeiter"), ("Art", lambda r: _badge(_ART_ANZEIGE.get(r.get("art"), r.get("art")), "info")),
         ("Flug", "flugnummer"), ("Richtung", "richtung"),
         ("Sachverhalt", lambda r: _esc((r.get("sachverhalt") or r.get("beschwerde_text") or "")[:200])),
-    ], "Keine Stellungnahmen erfasst.")
-    return (_suchfeld("tab-stellungnahmen", "Suche nach Mitarbeiter, Flugnummer …")
-            + f'<div id="tabelle-stellungnahmen">{tabelle}</div>')
+    ], "Keine Stellungnahmen erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum_vorfall")))), "art": r.get("art"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -643,9 +789,10 @@ def _tab_patienten(daten: dict) -> str:
     for p in daten["patienten"]:
         pid = p["id"]
         name = p.get("patient_name") or p.get("patient_typ") or "Unbekannt"
+        ist_au = _bool(p.get("arbeitsunfall"))
         kopf = (f'{_esc(p.get("datum") or "")} '
                 f'<span class="akk-neben">{_esc(name)} · {_esc(p.get("diagnose") or "-")}</span>'
-                + (' ' + _badge("Arbeitsunfall", "warn") if _bool(p.get("arbeitsunfall")) else ""))
+                + (' ' + _badge("Arbeitsunfall", "warn") if ist_au else ""))
         detail = _tabelle([p], [
             ("Uhrzeit", "uhrzeit"), ("Alter", "patient_alter"), ("Geschlecht", "geschlecht"),
             ("DRK-Personal", lambda r: ", ".join(filter(None, [r.get("drk_ma1"), r.get("drk_ma2")]))),
@@ -659,9 +806,16 @@ def _tab_patienten(daten: dict) -> str:
         detail += _abschnitt("Verbrauchsmaterial", _tabelle(by_vb.get(pid, []), [
             ("Material", "material"), ("Menge", "menge"), ("Einheit", "einheit"),
         ], "Kein Verbrauchsmaterial erfasst."))
-        gruppen.append((kopf, detail))
-    return (_suchfeld("tab-patienten", "Suche nach Name, Diagnose …")
-            + f'<div id="tabelle-patienten">{_akkordeon(gruppen, "Keine Patienten erfasst.")}</div>')
+        jahr, monat = _jahr_monat(p.get("datum"))
+        gruppen.append((kopf, detail, {"jahr": jahr, "monat": monat, "arbeitsunfall": "1" if ist_au else ""}))
+
+    ziel = "tabelle-patienten"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Name, Diagnose …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(daten["patienten"], "datum")),
+        _dropdown(ziel, "arbeitsunfall", "Arbeitsunfall", ["1"], {"1": "Nur Arbeitsunfälle"}),
+    )
+    return filter_html + f'<div id="{ziel}">{_akkordeon(gruppen, "Keine Patienten erfasst.")}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -677,14 +831,24 @@ def _lese_calls() -> list[dict]:
 
 
 def _tab_calls(rows: list[dict]) -> str:
+    ziel = "tabelle-calls"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Anrufer, Betreff …"),
+        _dropdown(ziel, "richtung", "Richtung", _distinct(rows, "richtung")),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(rows, "kategorie")),
+        '<label class="checkbox-label"><input type="checkbox" class="filter-checkbox" '
+        f'data-ziel="{ziel}" data-feld="erledigt" data-zielwert="offen"> Nur offene anzeigen</label>',
+    )
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Uhrzeit", "uhrzeit"), ("Richtung", lambda r: _badge(r.get("richtung"), "info")),
         ("Anrufer", "anrufer"), ("Telefon", "telefon"), ("Kategorie", "kategorie"),
         ("Betreff", "betreff"), ("Notiz", "notiz"),
         ("Erledigt", lambda r: _badge("Ja" if _bool(r.get("erledigt")) else "Offen")),
-    ], "Keine Anrufe erfasst.")
-    return (_suchfeld("tab-calls", "Suche nach Anrufer, Betreff …")
-            + f'<div id="tabelle-calls">{tabelle}</div>')
+    ], "Keine Anrufe erfasst.", row_attrs=lambda r: {
+        "richtung": r.get("richtung"), "kategorie": r.get("kategorie"),
+        "erledigt": "erledigt" if _bool(r.get("erledigt")) else "offen",
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -710,21 +874,24 @@ def _tab_sanmat(daten: dict) -> str:
         knapp = r["menge"] <= r["min_menge"]
         return _badge(f'{r["menge"]} {r.get("einheit") or ""}', "aus" if knapp else "ok")
 
+    ziel = "tabelle-sanmat"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Artikel, Kategorie …"),
+        _dropdown(ziel, "kategorie", "Kategorie", _distinct(daten["artikel"], "kategorie")),
+    )
     tabelle = _tabelle(daten["artikel"], [
         ("Kategorie", "kategorie"), ("Artikel", "bezeichnung"),
         ("Bestand", _bestand_badge), ("Mindestbestand", "min_menge"), ("Lagerort", "lagerort"),
-    ], "Keine Artikel erfasst.")
+    ], "Keine Artikel erfasst.", row_attrs=lambda r: {"kategorie": r.get("kategorie")})
     buchungen = _tabelle(daten["buchungen"], [
         ("Datum", "datum"), ("Artikel", "artikel_name"), ("Menge", "menge"),
         ("Typ", lambda r: _badge(r.get("typ"), "info")), ("Von", "von"), ("Bemerkung", "bemerkung"),
     ], "Keine Buchungen erfasst.")
-    return (_suchfeld("tab-sanmat", "Suche nach Artikel, Kategorie …")
-            + f'<div id="tabelle-sanmat">{tabelle}</div>'
-            + _abschnitt("Letzte Buchungen", buchungen))
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>' + _abschnitt("Letzte Buchungen", buchungen)
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  NOTIZEN  (notizen.db)
+#  NOTIZEN  (notizen.db) - keine Filter in der App, nur Suche
 # ══════════════════════════════════════════════════════════════════════════
 
 def _lese_notizen() -> list[dict]:
@@ -734,12 +901,13 @@ def _lese_notizen() -> list[dict]:
 
 
 def _tab_notizen(rows: list[dict]) -> str:
+    ziel = "tabelle-notizen"
+    filter_html = _filterzeile(_suchfeld(ziel, "Suche nach Titel, Text …"))
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Titel", "titel"), ("Text", "text"),
         ("Status", lambda r: _badge(r.get("status"))),
     ], "Keine Notizen erfasst.")
-    return (_suchfeld("tab-notizen", "Suche nach Titel, Text …")
-            + f'<div id="tabelle-notizen">{tabelle}</div>')
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -753,10 +921,15 @@ def _lese_dienstanweisungen() -> list[dict]:
 
 
 def _tab_dienstanweisungen(rows: list[dict]) -> str:
+    ziel = "tabelle-dienstanweisungen"
+    filter_html = _filterzeile(
+        _dropdown(ziel, "ausrichtung", "Ausrichtung", _distinct(rows, "ausrichtung"),
+                   {"hoch": "Hochformat A4", "quer": "Querformat A4"}),
+    )
     tabelle = _tabelle(rows, [
         ("Erstellt am", "erstellt_am"), ("Titel", "titel"), ("Ausrichtung", "ausrichtung"),
-    ], "Keine Dienstanweisungen erfasst.")
-    return f'<div id="tabelle-dienstanweisungen">{tabelle}</div>'
+    ], "Keine Dienstanweisungen erfasst.", row_attrs=lambda r: {"ausrichtung": r.get("ausrichtung")})
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -772,17 +945,24 @@ def _lese_verspaetungen() -> list[dict]:
 
 
 def _tab_verspaetungen(rows: list[dict]) -> str:
+    ziel = "tabelle-verspaetungen"
+    filter_html = _filterzeile(
+        _suchfeld(ziel, "Suche nach Mitarbeiter …"),
+        _jahr_monat_dropdowns(ziel, _jahre_aus(rows, "datum")),
+        _dropdown(ziel, "dienst", "Dienst", _distinct(rows, "dienst")),
+    )
     tabelle = _tabelle(rows, [
         ("Datum", "datum"), ("Mitarbeiter", "mitarbeiter"), ("Dienst", "dienst"),
         ("Dienstbeginn", "dienstbeginn"), ("Antritt", "dienstantritt"),
         ("Verspätung (min)", "verspaetung_min"), ("Begründung", "begruendung"),
-    ], "Keine Verspätungen erfasst.")
-    return (_suchfeld("tab-verspaetungen", "Suche nach Mitarbeiter …")
-            + f'<div id="tabelle-verspaetungen">{tabelle}</div>')
+    ], "Keine Verspätungen erfasst.", row_attrs=lambda r: {
+        **dict(zip(("jahr", "monat"), _jahr_monat(r.get("datum")))), "dienst": r.get("dienst"),
+    })
+    return filter_html + f'<div id="{ziel}">{tabelle}</div>'
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  Sidebar-Navigation (Reihenfolge = Reihenfolge in der Desktop-App)
+#  Sidebar-Navigation (Reihenfolge/Icons wie in gui/main_window.py NAV_ITEMS)
 # ══════════════════════════════════════════════════════════════════════════
 
 _NAV = [
@@ -810,65 +990,65 @@ _NAV = [
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  CSS / JS (eigenes, modernes Design - kein Tailwind)
+#  CSS / JS - SAP-Fiori-Palette wie die Desktop-App (config.py FIORI_*,
+#  gui/main_window.py SidebarButton), eigenes CSS (kein Tailwind)
 # ══════════════════════════════════════════════════════════════════════════
 
 _CSS = """
 :root {
-  --blau:#0a6ed1; --blau-hell:#eef4fa; --text:#32363a; --rand:#e2e5e9;
-  --ok:#12805c; --warn:#c96a13; --error:#c22b2b; --sidebar:#1f2937;
-  --sidebar-hover:#2d3a4d; --karte:#ffffff; --bg:#f3f5f8; --schatten:0 1px 3px rgba(0,0,0,.08);
+  --blau:#0a6ed1; --blau-hell:#eef4fa; --text:#32363a; --rand:#d9d9d9;
+  --ok:#107e3e; --warn:#e9730c; --error:#bb0000; --sidebar:#354a5e;
+  --tab-aktiv:#1565a8; --inhalt-bg:#f5f6f7; --karte:#ffffff; --schatten:0 1px 3px rgba(0,0,0,.08);
 }
 * { box-sizing:border-box; }
-body { margin:0; font-family:"Segoe UI",Arial,sans-serif; color:var(--text); background:var(--bg); }
+body { margin:0; font-family:"Segoe UI",Arial,sans-serif; color:var(--text); background:var(--inhalt-bg); }
 .layout { display:flex; min-height:100vh; }
-.sidebar { width:250px; flex-shrink:0; background:var(--sidebar); color:#cfd8e3; display:flex; flex-direction:column;
-           position:sticky; top:0; height:100vh; overflow-y:auto; }
-.sidebar-titel { padding:20px 18px 10px; font-weight:600; color:#fff; font-size:1.05rem; border-bottom:1px solid rgba(255,255,255,.08); }
-.sidebar-titel small { display:block; font-weight:400; color:#8b98a8; font-size:0.78rem; margin-top:2px; }
-.nav-btn { display:flex; align-items:center; gap:10px; width:100%; background:none; border:none; color:#cfd8e3;
-           padding:11px 18px; text-align:left; cursor:pointer; font-size:0.92rem; border-left:3px solid transparent; }
-.nav-btn:hover { background:var(--sidebar-hover); color:#fff; }
-.nav-btn.aktiv { background:var(--sidebar-hover); color:#fff; border-left-color:var(--blau); font-weight:600; }
+.sidebar { width:230px; flex-shrink:0; background:var(--sidebar); color:#cdd5e0; display:flex; flex-direction:column;
+           position:sticky; top:0; height:100vh; overflow-y:auto; padding:8px; }
+.sidebar-titel { padding:12px 10px 14px; font-weight:600; color:#fff; font-size:1.05rem; }
+.sidebar-titel small { display:block; font-weight:400; color:#9fb0c3; font-size:0.76rem; margin-top:2px; }
+.nav-btn { display:flex; align-items:center; gap:10px; width:100%; background:transparent; border:none;
+           color:#cdd5e0; padding:8px 16px; text-align:left; cursor:pointer; font-size:0.92rem;
+           border-radius:4px; margin-bottom:2px; }
+.nav-btn:hover { background:rgba(255,255,255,.1); color:#fff; }
+.nav-btn.aktiv { background:var(--blau); color:#fff; font-weight:bold; }
 .nav-icon { width:20px; text-align:center; }
-main.inhalt { flex:1; padding:28px 32px; max-width:1300px; }
+main.inhalt { flex:1; padding:26px 30px; max-width:1300px; }
 .tab-inhalt { display:none; }
-.tab-inhalt.aktiv { display:block; animation:einblenden .15s ease; }
-@keyframes einblenden { from{opacity:0;} to{opacity:1;} }
-h1 { font-size:1.5rem; color:var(--sidebar); margin:0 0 18px; }
-h3.unterabschnitt { font-size:0.95rem; color:var(--sidebar); margin:18px 0 8px; }
+.tab-inhalt.aktiv { display:block; }
+h1 { font-size:1.4rem; color:var(--sidebar); margin:0 0 16px; border-bottom:3px solid var(--tab-aktiv); padding-bottom:8px; }
+h3.unterabschnitt { font-size:0.92rem; color:var(--tab-aktiv); margin:16px 0 8px; text-transform:uppercase; letter-spacing:.03em; }
 .kacheln { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px,1fr)); gap:14px; }
-.kachel { background:var(--karte); border-radius:10px; padding:16px 18px; box-shadow:var(--schatten); border-left:4px solid var(--blau); }
+.kachel { background:var(--karte); border-radius:6px; padding:16px 18px; box-shadow:var(--schatten); border-left:4px solid var(--blau); }
 .kachel-warn { border-left-color:var(--warn); } .kachel-error { border-left-color:var(--error); }
 .kachel-zahl { font-size:1.9rem; font-weight:700; color:var(--sidebar); }
-.kachel-label { color:#697180; margin-top:4px; font-size:0.86rem; }
-.tabelle { width:100%; border-collapse:collapse; background:var(--karte); border-radius:8px; overflow:hidden;
-           box-shadow:var(--schatten); margin-bottom:6px; }
-.tabelle th, .tabelle td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--rand); font-size:0.87rem; vertical-align:top; }
-.tabelle th { background:#f7f9fb; color:var(--sidebar); font-weight:600; position:sticky; top:0; }
-.tabelle tr:hover td { background:#f7fafd; }
-.badge { display:inline-block; padding:2px 10px; border-radius:12px; font-size:0.78rem; color:#fff; white-space:nowrap; }
+.kachel-label { color:#666; margin-top:4px; font-size:0.85rem; }
+.tabelle { width:100%; border-collapse:collapse; background:var(--karte); border:1px solid var(--rand);
+           border-radius:4px; overflow:hidden; margin-bottom:6px; }
+.tabelle th, .tabelle td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--rand); font-size:0.87rem; vertical-align:top; }
+.tabelle th { background:var(--blau-hell); color:var(--sidebar); font-weight:600; }
+.tabelle tr:hover td { background:#f5f9fd; }
+.badge { display:inline-block; padding:2px 10px; border-radius:3px; font-size:0.78rem; color:#fff; white-space:nowrap; }
 .badge-ok { background:var(--ok); } .badge-warn { background:var(--warn); }
-.badge-aus { background:var(--error); } .badge-info { background:#5b6b81; }
-.suche { padding:9px 12px; border:1px solid var(--rand); border-radius:8px; min-width:280px; margin-bottom:14px;
-         font-size:0.9rem; background:#fff; }
-.filter-leiste { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
-.filter-chip { padding:5px 14px; border-radius:14px; border:1px solid var(--rand); background:#fff; color:var(--text);
-               text-decoration:none; font-size:0.85rem; }
-.filter-chip.aktiv { background:var(--blau); color:#fff; border-color:var(--blau); }
-.akkordeon { display:flex; flex-direction:column; gap:8px; }
-.akk-item { background:var(--karte); border-radius:8px; box-shadow:var(--schatten); overflow:hidden; }
+.badge-aus { background:var(--error); } .badge-info { background:var(--tab-aktiv); }
+.filterzeile { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center; }
+.suche, .filter-dropdown { padding:7px 10px; border:1px solid var(--rand); border-radius:4px;
+         font-size:0.87rem; background:#fff; color:var(--text); }
+.suche { min-width:260px; }
+.checkbox-label { font-size:0.87rem; display:flex; align-items:center; gap:6px; color:var(--text); }
+.akkordeon { display:flex; flex-direction:column; gap:6px; }
+.akk-item { background:var(--karte); border:1px solid var(--rand); border-radius:4px; overflow:hidden; }
 .akk-kopf { width:100%; display:flex; justify-content:space-between; align-items:center; gap:10px; background:none;
-            border:none; padding:12px 16px; text-align:left; cursor:pointer; font-size:0.92rem; color:var(--text); }
-.akk-kopf:hover { background:#f7fafd; }
-.akk-neben { color:#697180; font-weight:400; font-size:0.85rem; margin-left:6px; }
-.akk-pfeil { transition:transform .15s ease; color:#9aa4b2; }
+            border:none; padding:11px 14px; text-align:left; cursor:pointer; font-size:0.9rem; color:var(--text); }
+.akk-kopf:hover { background:var(--blau-hell); }
+.akk-neben { color:#697180; font-weight:400; font-size:0.84rem; margin-left:6px; }
+.akk-pfeil { transition:transform .15s ease; color:var(--tab-aktiv); }
 .akk-item.akk-offen .akk-pfeil { transform:rotate(90deg); }
-.akk-inhalt { display:none; padding:4px 16px 16px; border-top:1px solid var(--rand); }
+.akk-inhalt { display:none; padding:2px 16px 16px; border-top:1px solid var(--rand); }
 .akk-item.akk-offen .akk-inhalt { display:block; }
-.freitext { white-space:pre-wrap; background:#f7f9fb; border-radius:6px; padding:10px 12px; font-size:0.88rem; }
+.freitext { white-space:pre-wrap; background:var(--blau-hell); border-radius:4px; padding:10px 12px; font-size:0.88rem; }
 .chronologie { margin:0; padding-left:20px; font-size:0.88rem; }
-.hinweis { color:#556; font-size:0.88rem; margin-bottom:10px; }
+.hinweis { color:#556; font-size:0.87rem; margin-bottom:10px; }
 .leer { color:#9aa4b2; font-style:italic; }
 .footer { text-align:center; color:#9aa4b2; font-size:0.8rem; padding:18px; }
 """
@@ -882,32 +1062,41 @@ document.querySelectorAll('.nav-btn').forEach(function(btn){
     btn.classList.add('aktiv');
   });
 });
-document.querySelectorAll('.suche').forEach(function(feld){
-  feld.addEventListener('input', function(){
-    var q = feld.value.trim().toLowerCase();
-    var ziel = document.getElementById(feld.dataset.ziel);
-    if(!ziel) return;
-    ziel.querySelectorAll(':scope > table > tbody > tr, :scope .akkordeon > .akk-item').forEach(function(el){
-      el.style.display = (!q || el.textContent.toLowerCase().indexOf(q) !== -1) ? '' : 'none';
+
+function _webneskFilterAnwenden(zielId) {
+  var ziel = document.getElementById(zielId);
+  if (!ziel) return;
+  var steuerelemente = document.querySelectorAll('[data-ziel="' + zielId + '"]');
+  var suchtext = '';
+  var feldwerte = {};
+  steuerelemente.forEach(function(c){
+    if (c.classList.contains('suche')) {
+      suchtext = c.value.trim().toLowerCase();
+    } else if (c.type === 'checkbox') {
+      if (c.checked) feldwerte[c.dataset.feld] = c.dataset.zielwert;
+    } else if (c.value) {
+      feldwerte[c.dataset.feld] = c.value;
+    }
+  });
+  var zeilen = ziel.querySelectorAll(':scope > table > tbody > tr, :scope > .akkordeon > .akk-item');
+  zeilen.forEach(function(row){
+    var sichtbar = true;
+    if (suchtext && row.textContent.toLowerCase().indexOf(suchtext) === -1) sichtbar = false;
+    Object.keys(feldwerte).forEach(function(feld){
+      if ((row.dataset[feld] || '') !== feldwerte[feld]) sichtbar = false;
     });
+    row.style.display = sichtbar ? '' : 'none';
+  });
+}
+var _webneskZiele = new Set();
+document.querySelectorAll('[data-ziel]').forEach(function(c){ _webneskZiele.add(c.dataset.ziel); });
+_webneskZiele.forEach(function(zielId){
+  document.querySelectorAll('[data-ziel="' + zielId + '"]').forEach(function(c){
+    c.addEventListener('input', function(){ _webneskFilterAnwenden(zielId); });
+    c.addEventListener('change', function(){ _webneskFilterAnwenden(zielId); });
   });
 });
-document.querySelectorAll('.filter-leiste').forEach(function(leiste){
-  var ziel = document.getElementById(leiste.dataset.ziel);
-  leiste.querySelectorAll('.filter-chip').forEach(function(chip){
-    chip.addEventListener('click', function(ev){
-      ev.preventDefault();
-      leiste.querySelectorAll('.filter-chip').forEach(function(c){ c.classList.remove('aktiv'); });
-      chip.classList.add('aktiv');
-      var f = chip.dataset.filter;
-      if(!ziel) return;
-      ziel.querySelectorAll(':scope > table > tbody > tr').forEach(function(tr){
-        var status = tr.querySelector('.badge') ? tr.querySelector('.badge').textContent.trim() : '';
-        tr.style.display = (f === 'alle' || status === f) ? '' : 'none';
-      });
-    });
-  });
-});
+
 document.querySelectorAll('.akk-kopf').forEach(function(btn){
   btn.addEventListener('click', function(){ btn.parentElement.classList.toggle('akk-offen'); });
 });
