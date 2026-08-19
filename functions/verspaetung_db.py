@@ -9,6 +9,9 @@ from config import BASE_DIR as _BASE_DIR
 
 _DB_PFAD = Path(_BASE_DIR) / "database SQL" / "verspaetungen.db"
 
+# Ablageort für angehängte Screenshots zu einzelnen Vorfällen
+SCREENSHOT_DIR = Path(_BASE_DIR) / "Daten" / "Spät" / "Screenshots"
+
 
 def _connect() -> sqlite3.Connection:
     """Gibt eine Verbindung mit WAL-Modus und busy_timeout zurück."""
@@ -48,6 +51,14 @@ def _init_db():
             begruendung      TEXT,
             aufgenommen_von  TEXT,
             dokument_pfad    TEXT
+        )
+        """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS verspaetungen_screenshots (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            verspaetung_id   INTEGER NOT NULL,
+            dateipfad        TEXT NOT NULL,
+            erstellt_am      TEXT NOT NULL
         )
         """)
         conn.commit()
@@ -204,3 +215,67 @@ def verfuegbare_jahre() -> list[int]:
             "FROM verspaetungen WHERE length(datum) = 10 ORDER BY j DESC"
         ).fetchall()
         return [r[0] for r in rows if r[0]]
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Screenshots je Vorfall (verspaetungen_screenshots)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def screenshot_pfad_fuer(verspaetung_id: int, erweiterung: str = ".png") -> Path:
+    """Erzeugt einen neuen, eindeutigen Ziel-Dateipfad für einen Screenshot."""
+    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    if not erweiterung.startswith("."):
+        erweiterung = "." + erweiterung
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S%f")
+    return SCREENSHOT_DIR / f"vorfall_{verspaetung_id}_{ts}{erweiterung}"
+
+
+def screenshot_registrieren(verspaetung_id: int, dateipfad: str) -> int:
+    """Trägt einen bereits auf der Festplatte liegenden Screenshot in die DB ein."""
+    _init_db()
+    now = datetime.now().isoformat(timespec="seconds")
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO verspaetungen_screenshots (verspaetung_id, dateipfad, erstellt_am) "
+            "VALUES (?, ?, ?)",
+            (verspaetung_id, str(dateipfad), now),
+        )
+        conn.commit()
+        new_id = cur.lastrowid
+    _push("verspaetungen_screenshots", new_id)
+    return new_id
+
+
+def screenshots_laden(verspaetung_id: int) -> list[dict]:
+    """Alle Screenshots zu einem Vorfall zurückgeben (neueste zuerst)."""
+    _init_db()
+    with _connect() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM verspaetungen_screenshots "
+            "WHERE verspaetung_id = ? ORDER BY erstellt_am DESC",
+            (verspaetung_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def screenshot_loeschen(screenshot_id: int) -> None:
+    """Screenshot-Eintrag (und die zugehörige Datei) löschen."""
+    _init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT dateipfad FROM verspaetungen_screenshots WHERE id = ?",
+            (screenshot_id,),
+        ).fetchone()
+        conn.execute("DELETE FROM verspaetungen_screenshots WHERE id = ?", (screenshot_id,))
+        conn.commit()
+    if row:
+        try:
+            Path(row[0]).unlink(missing_ok=True)
+        except Exception:
+            pass
+    try:
+        from database.turso_sync import push_delete
+        push_delete(str(_DB_PFAD), "verspaetungen_screenshots", screenshot_id)
+    except Exception:
+        pass

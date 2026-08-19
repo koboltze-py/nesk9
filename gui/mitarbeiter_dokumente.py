@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QTimeEdit, QTabWidget, QSpinBox, QCompleter, QGridLayout
 )
 from PySide6.QtCore import Qt, QDate, QSize, QTime, QStringListModel
-from PySide6.QtGui import QFont, QColor, QIcon
+from PySide6.QtGui import QFont, QColor, QIcon, QPixmap
 
 from config import FIORI_BLUE, FIORI_TEXT, FIORI_WHITE, FIORI_BORDER, BASE_DIR
 
@@ -56,6 +56,10 @@ from functions.verspaetung_db import (
     verspaetung_loeschen as vdb_loeschen,
     lade_verspaetungen,
     verfuegbare_jahre as vdb_jahre,
+    screenshot_pfad_fuer,
+    screenshot_registrieren,
+    screenshots_laden,
+    screenshot_loeschen,
 )
 from functions.verspaetung_functions import (
     erstelle_verspaetungs_dokument,
@@ -1427,6 +1431,204 @@ def _verspaetungen_als_excel_speichern(eintraege: list[dict], pfad: str) -> None
     wb.save(pfad)
 
 
+def _verspaetungen_als_pdf_speichern(
+    eintraege: list[dict], pfad: str, zeitraum_text: str, mitarbeiter_filter: str | None,
+) -> None:
+    """
+    Erstellt ein PDF mit der Verspätungs-Statistik (Kennzahlen + Übersicht je Mitarbeiter)
+    sowie allen Einzelvorfällen. Zu Vorfällen mit angehängten Screenshots werden
+    diese direkt darunter eingefügt.
+    """
+    from collections import defaultdict, Counter
+    from datetime import datetime as _dt
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import cm
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import (
+        SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer,
+        Image as RLImage, PageBreak, HRFlowable,
+    )
+    from functions.verspaetung_db import screenshots_laden
+
+    def _parse_datum(d):
+        try:
+            return _dt.strptime(d, "%d.%m.%Y")
+        except ValueError:
+            return None
+
+    nur_verspaetet = [e for e in eintraege if (e.get("verspaetung_min") or 0) > 0]
+
+    gruppen: dict[str, list] = defaultdict(list)
+    for e in nur_verspaetet:
+        gruppen[e.get("mitarbeiter", "Unbekannt")].append(e)
+
+    stat_zeilen = []
+    for ma, eintr in gruppen.items():
+        minuten = [e.get("verspaetung_min") or 0 for e in eintr if (e.get("verspaetung_min") or 0) > 0]
+        if not minuten:
+            continue
+        avg = round(sum(minuten) / len(minuten), 1)
+        dienste = Counter(e.get("dienst", "") for e in eintr)
+        haeufigster = dienste.most_common(1)[0][0] if dienste else "—"
+        daten = sorted(
+            [p for e in eintr if (p := _parse_datum(e.get("datum", "")))],
+            reverse=True,
+        )
+        letztes = daten[0].strftime("%d.%m.%Y") if daten else "—"
+        stat_zeilen.append((ma, len(minuten), avg, min(minuten), max(minuten), haeufigster, letztes))
+    stat_zeilen.sort(key=lambda x: x[1], reverse=True)
+
+    alle_min = [e.get("verspaetung_min") or 0 for e in nur_verspaetet]
+
+    styles = getSampleStyleSheet()
+    titel_style = ParagraphStyle(
+        "Titel", parent=styles["Title"], textColor=colors.HexColor("#1565a8"), fontSize=18,
+    )
+    unter_style = ParagraphStyle(
+        "Unter", parent=styles["Normal"], textColor=colors.HexColor("#555555"), fontSize=10,
+    )
+    abschnitt_style = ParagraphStyle(
+        "Abschnitt", parent=styles["Heading2"], textColor=colors.HexColor("#1565a8"), fontSize=13,
+        spaceBefore=14, spaceAfter=6,
+    )
+    vorfall_style = ParagraphStyle(
+        "Vorfall", parent=styles["Heading3"], textColor=colors.HexColor("#154360"), fontSize=11,
+        spaceBefore=10, spaceAfter=2,
+    )
+    normal_style = styles["Normal"]
+
+    story = []
+    story.append(Paragraph("Verspätungs-Statistik", titel_style))
+    ma_text = f" &nbsp;·&nbsp; Mitarbeiter: {mitarbeiter_filter}" if mitarbeiter_filter else ""
+    story.append(Paragraph(f"Zeitraum: {zeitraum_text}{ma_text}", unter_style))
+    story.append(Spacer(1, 0.4 * cm))
+
+    # ── Kennzahlen ────────────────────────────────────────────────────────────
+    kpi_daten = [
+        ["Verspätungen gesamt", "Betroffene Mitarbeiter", "Ø Minuten", "Max. Minuten"],
+        [
+            str(len(alle_min)),
+            str(len(gruppen)),
+            str(round(sum(alle_min) / len(alle_min), 1)) if alle_min else "—",
+            str(max(alle_min)) if alle_min else "—",
+        ],
+    ]
+    kpi_table = Table(kpi_daten, colWidths=[4.3 * cm] * 4)
+    kpi_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1565a8")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#e3f2fd")),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cccccc")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(kpi_table)
+
+    # ── Statistik je Mitarbeiter ──────────────────────────────────────────────
+    story.append(Paragraph("Übersicht je Mitarbeiter", abschnitt_style))
+    if stat_zeilen:
+        header = ["Mitarbeiter", "Anzahl", "Ø Min.", "Min.", "Max.", "Häufigster Dienst", "Letztes Datum"]
+        rows = [header] + [
+            [ma, str(anz), str(avg), str(mn), str(mx), dienst, letztes]
+            for ma, anz, avg, mn, mx, dienst, letztes in stat_zeilen
+        ]
+        col_widths = [4.2 * cm, 1.8 * cm, 1.8 * cm, 1.6 * cm, 1.6 * cm, 3.2 * cm, 2.6 * cm]
+        stat_table = Table(rows, colWidths=col_widths, repeatRows=1)
+        stil = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1565a8")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cccccc")),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        for i, (_ma, anz, *_rest) in enumerate(stat_zeilen, start=1):
+            farbe = "#fff8e1" if anz >= 5 else ("#ffecb3" if anz >= 3 else "#f9f9f9")
+            stil.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor(farbe)))
+        stat_table.setStyle(TableStyle(stil))
+        story.append(stat_table)
+    else:
+        story.append(Paragraph("Keine Verspätungen im gewählten Zeitraum.", normal_style))
+
+    # ── Einzelvorfälle ────────────────────────────────────────────────────────
+    story.append(PageBreak())
+    story.append(Paragraph("Einzelvorfälle", abschnitt_style))
+
+    vorfaelle_sortiert = sorted(
+        eintraege,
+        key=lambda e: (_parse_datum(e.get("datum", "")) or _dt.min),
+        reverse=True,
+    )
+
+    max_bild_breite = 14 * cm
+    max_bild_hoehe = 9 * cm
+
+    if not vorfaelle_sortiert:
+        story.append(Paragraph("Keine Einträge im gewählten Zeitraum.", normal_style))
+
+    for e in vorfaelle_sortiert:
+        vmin = e.get("verspaetung_min") or 0
+        versp_text = f"{vmin} Min. zu spät" if vmin > 0 else ("Pünktlich" if vmin == 0 else f"{abs(vmin)} Min. früh")
+
+        story.append(Paragraph(
+            f"{e.get('mitarbeiter', '')} — {e.get('datum', '')} ({e.get('dienst', '')})",
+            vorfall_style,
+        ))
+        detail_rows = [
+            ["Dienstbeginn", e.get("dienstbeginn", ""), "Dienstantritt", e.get("dienstantritt", "")],
+            ["Verspätung", versp_text, "Aufgenommen von", e.get("aufgenommen_von", "") or "—"],
+        ]
+        detail_table = Table(detail_rows, colWidths=[2.8 * cm, 4.2 * cm, 3.2 * cm, 4.8 * cm])
+        detail_table.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+            ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#dddddd")),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fafafa")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        story.append(detail_table)
+
+        begruendung = (e.get("begruendung") or "").strip()
+        if begruendung:
+            story.append(Paragraph(f"<b>Begründung:</b> {begruendung}", normal_style))
+
+        # ── Angehängte Screenshots einbetten ────────────────────────────────
+        vorfall_id = e.get("id")
+        screenshots = screenshots_laden(vorfall_id) if vorfall_id else []
+        for s in screenshots:
+            bild_pfad = s.get("dateipfad", "")
+            if not bild_pfad or not os.path.isfile(bild_pfad):
+                continue
+            try:
+                ir = ImageReader(bild_pfad)
+                iw, ih = ir.getSize()
+                scale = min(max_bild_breite / iw, max_bild_hoehe / ih, 1.0)
+                story.append(Spacer(1, 0.15 * cm))
+                story.append(RLImage(bild_pfad, width=iw * scale, height=ih * scale))
+            except Exception:
+                continue
+
+        story.append(Spacer(1, 0.2 * cm))
+        story.append(HRFlowable(width="100%", color=colors.HexColor("#dddddd"), thickness=0.5))
+        story.append(Spacer(1, 0.15 * cm))
+
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    doc = SimpleDocTemplate(
+        pfad, pagesize=A4,
+        leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm, bottomMargin=1.5 * cm,
+    )
+    doc.build(story)
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 #  Namens-Ähnlichkeits-Prüfung für Statistik
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1757,6 +1959,176 @@ class _VerspaetungExportDialog(QDialog):
     def get_werte(self):
         """Gibt (datum_von, datum_bis, pfad, mitarbeiter) zurück. mitarbeiter ist None für 'Alle'."""
         return self._von, self._bis, self._pfad, self._mitarbeiter
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Dialog: Screenshots zu einem einzelnen Verspätungs-Vorfall verwalten
+# ══════════════════════════════════════════════════════════════════════════════
+
+class _ScreenshotsDialog(QDialog):
+    """Zeigt/verwaltet die an einen Verspätungs-Vorfall angehängten Screenshots."""
+
+    _BILD_FILTER = "Bilder (*.png *.jpg *.jpeg *.bmp *.webp)"
+
+    def __init__(self, verspaetung_id: int, titel: str, parent=None):
+        super().__init__(parent)
+        self._verspaetung_id = verspaetung_id
+        self.setWindowTitle(f"📷  Screenshots – {titel}")
+        self.setMinimumSize(600, 440)
+        self._build_ui()
+        self._lade()
+
+    def _build_ui(self):
+        vl = QVBoxLayout(self)
+        vl.setSpacing(10)
+        vl.setContentsMargins(16, 16, 16, 12)
+
+        hinweis = QLabel(
+            "💡 Screenshot direkt aus der Zwischenablage einfügen (z. B. nach "
+            "<b>Windows-Taste + Umschalt + S</b>) oder eine Bilddatei auswählen."
+        )
+        hinweis.setWordWrap(True)
+        hinweis.setStyleSheet("color:#555;font-size:11px;")
+        vl.addWidget(hinweis)
+
+        self._liste = QListWidget()
+        self._liste.setViewMode(QListWidget.ViewMode.IconMode)
+        self._liste.setIconSize(QSize(160, 120))
+        self._liste.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self._liste.setSpacing(10)
+        self._liste.setStyleSheet("QListWidget{border:1px solid #ddd;background:#fafafa;}")
+        self._liste.itemDoubleClicked.connect(self._oeffnen)
+        vl.addWidget(self._liste, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        btn_clip = _btn("📋  Aus Zwischenablage einfügen", "#1d6f42", "#155230")
+        btn_clip.clicked.connect(self._aus_zwischenablage)
+        btn_row.addWidget(btn_clip)
+
+        btn_datei = _btn_light("📎  Datei auswählen")
+        btn_datei.clicked.connect(self._datei_hinzufuegen)
+        btn_row.addWidget(btn_datei)
+
+        btn_row.addStretch()
+
+        btn_oeffnen = _btn_light("👁  Öffnen")
+        btn_oeffnen.clicked.connect(self._oeffnen)
+        btn_row.addWidget(btn_oeffnen)
+
+        btn_loeschen = _btn_light("🗑  Entfernen")
+        btn_loeschen.setStyleSheet(
+            "QPushButton{background:#eee;color:#333;border:none;"
+            "border-radius:4px;padding:4px 14px;font-size:12px;}"
+            "QPushButton:hover{background:#ffcccc;color:#a00;}"
+        )
+        btn_loeschen.clicked.connect(self._entfernen)
+        btn_row.addWidget(btn_loeschen)
+
+        vl.addLayout(btn_row)
+
+        schliessen_row = QHBoxLayout()
+        schliessen_row.addStretch()
+        schliessen = _btn("Schließen", FIORI_BLUE)
+        schliessen.clicked.connect(self.accept)
+        schliessen_row.addWidget(schliessen)
+        vl.addLayout(schliessen_row)
+
+    def _lade(self):
+        self._liste.clear()
+        for s in screenshots_laden(self._verspaetung_id):
+            pfad = s.get("dateipfad", "")
+            item = QListWidgetItem(os.path.basename(pfad))
+            if pfad and os.path.isfile(pfad):
+                pix = QPixmap(pfad)
+                if not pix.isNull():
+                    item.setIcon(QIcon(pix.scaled(
+                        160, 120, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )))
+            else:
+                item.setText(f"{os.path.basename(pfad)}\n(Datei fehlt)")
+            item.setData(Qt.ItemDataRole.UserRole, s["id"])
+            item.setData(Qt.ItemDataRole.UserRole + 1, pfad)
+            self._liste.addItem(item)
+
+    def hat_screenshots(self) -> bool:
+        return self._liste.count() > 0
+
+    def _datei_hinzufuegen(self):
+        pfade, _ = QFileDialog.getOpenFileNames(
+            self, "Screenshot(s) auswählen", "", self._BILD_FILTER
+        )
+        if not pfade:
+            return
+        import shutil
+        for quelle in pfade:
+            try:
+                ext = os.path.splitext(quelle)[1] or ".png"
+                ziel = screenshot_pfad_fuer(self._verspaetung_id, ext)
+                shutil.copy2(quelle, str(ziel))
+                screenshot_registrieren(self._verspaetung_id, str(ziel))
+            except Exception as exc:
+                QMessageBox.warning(self, "Fehler", f"Screenshot konnte nicht angehängt werden:\n{exc}")
+        self._lade()
+
+    def _aus_zwischenablage(self):
+        from PySide6.QtWidgets import QApplication
+        img = QApplication.clipboard().image()
+        if img.isNull():
+            QMessageBox.information(
+                self, "Zwischenablage leer",
+                "Es befindet sich kein Bild in der Zwischenablage.\n\n"
+                "Erstelle zuerst einen Screenshot, z. B. mit\n"
+                "Windows-Taste + Umschalt + S.",
+            )
+            return
+        try:
+            ziel = screenshot_pfad_fuer(self._verspaetung_id, ".png")
+            if not img.save(str(ziel)):
+                raise RuntimeError("Bild konnte nicht gespeichert werden.")
+            screenshot_registrieren(self._verspaetung_id, str(ziel))
+        except Exception as exc:
+            QMessageBox.warning(self, "Fehler", f"Screenshot konnte nicht angehängt werden:\n{exc}")
+            return
+        self._lade()
+
+    def _aktuelles_item(self):
+        items = self._liste.selectedItems()
+        return items[0] if items else None
+
+    def _oeffnen(self):
+        item = self._aktuelles_item()
+        if not item:
+            QMessageBox.information(self, "Kein Screenshot gewählt", "Bitte zuerst einen Screenshot auswählen.")
+            return
+        pfad = item.data(Qt.ItemDataRole.UserRole + 1)
+        if pfad and os.path.isfile(pfad):
+            try:
+                os.startfile(pfad)
+            except Exception as exc:
+                QMessageBox.warning(self, "Fehler", str(exc))
+        else:
+            QMessageBox.warning(self, "Datei fehlt", "Die Bilddatei wurde nicht gefunden.")
+
+    def _entfernen(self):
+        item = self._aktuelles_item()
+        if not item:
+            QMessageBox.information(self, "Kein Screenshot gewählt", "Bitte zuerst einen Screenshot auswählen.")
+            return
+        antwort = QMessageBox.question(
+            self, "Screenshot entfernen", "Diesen Screenshot wirklich entfernen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if antwort != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            screenshot_loeschen(item.data(Qt.ItemDataRole.UserRole))
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", str(exc))
+            return
+        self._lade()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2489,6 +2861,21 @@ class MitarbeiterDokumenteWidget(QWidget):
         btn_aktualisieren.clicked.connect(self._versp_statistik_lade)
         fl.addWidget(btn_aktualisieren)
 
+        btn_stat_excel = _btn("📊  Excel-Export", "#1d6f42", "#155230")
+        btn_stat_excel.setFixedHeight(28)
+        btn_stat_excel.setToolTip("Statistik (aktueller Filter) als Excel-Datei exportieren")
+        btn_stat_excel.clicked.connect(self._versp_statistik_excel_export)
+        fl.addWidget(btn_stat_excel)
+
+        btn_stat_pdf = _btn("📄  PDF-Export", "#b71c1c", "#8e1515")
+        btn_stat_pdf.setFixedHeight(28)
+        btn_stat_pdf.setToolTip(
+            "Statistik + Einzelvorfälle (aktueller Filter) als PDF exportieren – "
+            "vorhandene Screenshots werden mit eingefügt"
+        )
+        btn_stat_pdf.clicked.connect(self._versp_statistik_pdf_export)
+        fl.addWidget(btn_stat_pdf)
+
         layout.addWidget(filter_frame)
 
         # ── Kennzahlen-Zeile ──────────────────────────────────────────────────
@@ -2556,9 +2943,10 @@ class MitarbeiterDokumenteWidget(QWidget):
         layout.addWidget(self._stat_detail_label)
 
         self._stat_detail_table = QTableWidget()
-        self._stat_detail_table.setColumnCount(6)
+        self._stat_detail_table.setColumnCount(7)
         self._stat_detail_table.setHorizontalHeaderLabels([
-            "Datum", "Dienst", "Dienstbeginn", "Dienstantritt", "Verspätung (Min.)", "Aufgenommen von",
+            "Datum", "Dienst", "Dienstbeginn", "Dienstantritt", "Verspätung (Min.)",
+            "Aufgenommen von", "Screenshots",
         ])
         dhh = self._stat_detail_table.horizontalHeader()
         dhh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -2567,6 +2955,7 @@ class MitarbeiterDokumenteWidget(QWidget):
         dhh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         dhh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         dhh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        dhh.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         self._stat_detail_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._stat_detail_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._stat_detail_table.setAlternatingRowColors(True)
@@ -2574,7 +2963,24 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._stat_detail_table.verticalHeader().setVisible(False)
         self._stat_detail_table.setMaximumHeight(180)
         self._stat_detail_table.setVisible(False)
+        self._stat_detail_table.itemSelectionChanged.connect(self._stat_detail_auswahl_geaendert)
+        self._stat_detail_table.itemDoubleClicked.connect(lambda _: self._stat_screenshots_verwalten())
         layout.addWidget(self._stat_detail_table)
+
+        detail_btn_row = QHBoxLayout()
+        detail_btn_row.setSpacing(8)
+        detail_btn_row.addStretch()
+        self._stat_btn_screenshots = _btn_light("📷  Screenshots verwalten")
+        self._stat_btn_screenshots.setEnabled(False)
+        self._stat_btn_screenshots.setToolTip(
+            "Screenshots zum gewählten Vorfall anhängen, ansehen oder entfernen"
+        )
+        self._stat_btn_screenshots.clicked.connect(self._stat_screenshots_verwalten)
+        detail_btn_row.addWidget(self._stat_btn_screenshots)
+        self._stat_detail_btn_row = QWidget()
+        self._stat_detail_btn_row.setLayout(detail_btn_row)
+        self._stat_detail_btn_row.setVisible(False)
+        layout.addWidget(self._stat_detail_btn_row)
 
         self._stat_eintraege: list[dict] = []
         return w
@@ -2708,6 +3114,7 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._stat_detail_table.setRowCount(0)
         self._stat_detail_table.setVisible(False)
         self._stat_detail_label.setVisible(False)
+        self._stat_detail_btn_row.setVisible(False)
 
     def _stat_ma_gewaehlt(self):
         """Zeigt die Einzelvorfälle des in der Statistik-Tabelle selektierten MA."""
@@ -2727,9 +3134,15 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._stat_detail_label.setText(f"Alle Vorfälle: {ma_name}")
         self._stat_detail_label.setVisible(True)
         self._stat_detail_table.setVisible(True)
+        self._stat_detail_btn_row.setVisible(True)
+        self._stat_btn_screenshots.setEnabled(False)
         self._stat_detail_table.setRowCount(len(vorfaelle))
         for row, e in enumerate(vorfaelle):
             vmin = e.get("verspaetung_min") or 0
+            try:
+                anzahl_screenshots = len(screenshots_laden(e["id"]))
+            except Exception:
+                anzahl_screenshots = 0
             zeile = [
                 e.get("datum", ""),
                 e.get("dienst", ""),
@@ -2737,13 +3150,130 @@ class MitarbeiterDokumenteWidget(QWidget):
                 e.get("dienstantritt", ""),
                 str(vmin),
                 e.get("aufgenommen_von", "") or "—",
+                f"📷 {anzahl_screenshots}" if anzahl_screenshots else "—",
             ]
             farbe = QColor("#fff3cd") if vmin > 0 else QColor("#d4edda")
             for col, wert in enumerate(zeile):
                 item = QTableWidgetItem(wert)
                 item.setBackground(farbe)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if col == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, e["id"])
                 self._stat_detail_table.setItem(row, col, item)
+
+    def _stat_detail_auswahl_geaendert(self):
+        hat_auswahl = self._stat_detail_table.currentRow() >= 0
+        self._stat_btn_screenshots.setEnabled(hat_auswahl)
+
+    def _stat_detail_aktueller_eintrag(self) -> dict | None:
+        row = self._stat_detail_table.currentRow()
+        if row < 0:
+            return None
+        datum_item = self._stat_detail_table.item(row, 0)
+        if not datum_item:
+            return None
+        vorfall_id = datum_item.data(Qt.ItemDataRole.UserRole)
+        for e in self._stat_eintraege:
+            if e.get("id") == vorfall_id:
+                return e
+        return None
+
+    def _stat_screenshots_verwalten(self):
+        """Öffnet den Screenshots-Dialog für den in der Detail-Tabelle gewählten Vorfall."""
+        e = self._stat_detail_aktueller_eintrag()
+        if not e:
+            return
+        titel = f"{e.get('mitarbeiter', '')} – {e.get('datum', '')}"
+        dlg = _ScreenshotsDialog(e["id"], titel, parent=self)
+        dlg.exec()
+        self._stat_ma_gewaehlt()  # Screenshot-Anzahl aktualisieren
+
+    def _versp_statistik_excel_export(self):
+        """Exportiert die aktuell gefilterte Statistik (Von/Bis/Mitarbeiter) als Excel-Datei."""
+        if not self._stat_eintraege:
+            QMessageBox.information(
+                self, "Keine Daten", "Für den gewählten Zeitraum liegen keine Verspätungen vor."
+            )
+            return
+        von_q = self._stat_de_von.date()
+        bis_q = self._stat_de_bis.date()
+        von_str = f"{von_q.year():04d}-{von_q.month():02d}-{von_q.day():02d}"
+        bis_str = f"{bis_q.year():04d}-{bis_q.month():02d}-{bis_q.day():02d}"
+        ma = self._stat_combo_ma.currentData()
+        ma_suffix = f"_{ma.replace(' ', '_').replace(',', '')}" if ma else ""
+        standard_name = f"Verspaetungen_Statistik{ma_suffix}_{von_str}_bis_{bis_str}.xlsx"
+        standard_pfad = os.path.join(_EXCEL_STANDARD_DIR, standard_name)
+
+        pfad, _ = QFileDialog.getSaveFileName(
+            self, "Statistik als Excel speichern", standard_pfad, "Excel-Datei (*.xlsx)"
+        )
+        if not pfad:
+            return
+        if not pfad.lower().endswith(".xlsx"):
+            pfad += ".xlsx"
+
+        try:
+            _verspaetungen_als_excel_speichern(self._stat_eintraege, pfad)
+        except Exception as exc:
+            QMessageBox.critical(self, "Excel-Export fehlgeschlagen", str(exc))
+            return
+
+        antwort = QMessageBox.question(
+            self, "Excel-Export erfolgreich",
+            f"✅ Statistik wurde exportiert:\n\n📄 {pfad}\n\nDatei jetzt öffnen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if antwort == QMessageBox.StandardButton.Yes:
+            try:
+                os.startfile(pfad)
+            except Exception as exc:
+                QMessageBox.warning(self, "Öffnen fehlgeschlagen", str(exc))
+
+    def _versp_statistik_pdf_export(self):
+        """Exportiert Statistik + Einzelvorfälle (mit Screenshots) als PDF."""
+        if not self._stat_eintraege:
+            QMessageBox.information(
+                self, "Keine Daten", "Für den gewählten Zeitraum liegen keine Verspätungen vor."
+            )
+            return
+        von_q = self._stat_de_von.date()
+        bis_q = self._stat_de_bis.date()
+        von_str = f"{von_q.year():04d}-{von_q.month():02d}-{von_q.day():02d}"
+        bis_str = f"{bis_q.year():04d}-{bis_q.month():02d}-{bis_q.day():02d}"
+        ma = self._stat_combo_ma.currentData()
+        ma_suffix = f"_{ma.replace(' ', '_').replace(',', '')}" if ma else ""
+        standard_name = f"Verspaetungen_Statistik{ma_suffix}_{von_str}_bis_{bis_str}.pdf"
+        standard_pfad = os.path.join(_EXCEL_STANDARD_DIR, standard_name)
+
+        pfad, _ = QFileDialog.getSaveFileName(
+            self, "Statistik als PDF speichern", standard_pfad, "PDF-Datei (*.pdf)"
+        )
+        if not pfad:
+            return
+        if not pfad.lower().endswith(".pdf"):
+            pfad += ".pdf"
+
+        zeitraum_text = f"{von_q.toString('dd.MM.yyyy')} – {bis_q.toString('dd.MM.yyyy')}"
+
+        try:
+            _verspaetungen_als_pdf_speichern(
+                self._stat_eintraege, pfad, zeitraum_text, ma,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "PDF-Export fehlgeschlagen", str(exc))
+            return
+
+        antwort = QMessageBox.question(
+            self, "PDF-Export erfolgreich",
+            f"✅ Statistik wurde exportiert:\n\n📄 {pfad}\n\nDatei jetzt öffnen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if antwort == QMessageBox.StandardButton.Yes:
+            try:
+                os.startfile(pfad)
+            except Exception as exc:
+                QMessageBox.warning(self, "Öffnen fehlgeschlagen", str(exc))
+
 
     def _build_psa_tab(self) -> QWidget:
         """TAB 4: PSA-Protokoll – Filterzeile, Tabelle, Aktionen."""

@@ -63,6 +63,7 @@ TABLE_MAP: dict[tuple[str, str], str] = {
     ("einsaetze.db", "einsaetze"):            "einsaetze__einsaetze",
     # verspaetungen.db
     ("verspaetungen.db", "verspaetungen"):    "vers__verspaetungen",
+    ("verspaetungen.db", "verspaetungen_screenshots"): "vers__screenshots",
     # telefonnummern.db
     ("telefonnummern.db", "telefonnummern"):  "tel__telefonnummern",
     ("telefonnummern.db", "tel_import_log"):  "tel__import_log",

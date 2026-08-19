@@ -5,6 +5,28 @@ Format: `[Datum] Beschreibung – betroffene Dateien`
 
 ---
 
+## 19.08.2026 – Branch `versp` (noch nicht in main gemergt)
+
+### Verspätungs-Statistik: Excel-/PDF-Export + Screenshots je Vorfall
+
+#### `functions/verspaetung_db.py`
+- Neue Tabelle `verspaetungen_screenshots` (verspaetung_id, dateipfad, erstellt_am)
+- Neue Funktionen: `screenshot_pfad_fuer()`, `screenshot_registrieren()`, `screenshots_laden()`, `screenshot_loeschen()`
+- Screenshots werden als Dateien unter `Daten/Spät/Screenshots/` abgelegt, Turso-Sync wie bei den übrigen Tabellen (nur Metadaten/Pfad, keine Bilddaten)
+
+#### `database/turso_sync.py`
+- `TABLE_MAP` um `("verspaetungen.db", "verspaetungen_screenshots")` → `vers__screenshots` erweitert
+
+#### `gui/mitarbeiter_dokumente.py`
+- Statistik-Tab (Mitarbeiter → Verspätung → Statistik): neue Buttons "📊 Excel-Export" und "📄 PDF-Export", die genau den aktuell gefilterten Zeitraum/Mitarbeiter exportieren
+- Neue Funktion `_verspaetungen_als_pdf_speichern()` (reportlab): PDF mit Kennzahlen, Übersicht je Mitarbeiter und allen Einzelvorfällen; angehängte Screenshots werden direkt unter dem jeweiligen Vorfall eingebettet
+- "Alle Vorfälle"-Tabelle im Statistik-Tab: neue Spalte "Screenshots" (Anzahl) + Button "📷 Screenshots verwalten" (auch per Doppelklick), öffnet neuen Dialog `_ScreenshotsDialog` zum Anhängen (Datei-Auswahl oder direkt aus der Zwischenablage einfügen), Ansehen und Entfernen von Screenshots je Vorfall
+
+#### `requirements.txt`
+- `reportlab` ergänzt (für PDF-Export)
+
+---
+
 ## 07.08.2026 – v3.9.2
 
 ### Schulungen – "informiert" wird jetzt zuverlässig gespeichert (OneDrive-Sync-Fix) + Turso-Cloud-Sync
