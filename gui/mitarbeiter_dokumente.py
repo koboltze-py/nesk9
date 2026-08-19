@@ -60,6 +60,10 @@ from functions.verspaetung_db import (
     screenshot_registrieren,
     screenshots_laden,
     screenshot_loeschen,
+    mitarbeiter_screenshot_pfad_fuer,
+    mitarbeiter_screenshot_registrieren,
+    mitarbeiter_screenshots_laden,
+    mitarbeiter_screenshot_loeschen,
 )
 from functions.verspaetung_functions import (
     erstelle_verspaetungs_dokument,
@@ -1966,13 +1970,20 @@ class _VerspaetungExportDialog(QDialog):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class _ScreenshotsDialog(QDialog):
-    """Zeigt/verwaltet die an einen Verspätungs-Vorfall angehängten Screenshots."""
+    """Zeigt/verwaltet Screenshots, die an einen Vorfall ODER an einen Mitarbeiter angehängt sind.
+
+    Die Datenzugriffe werden per Callable übergeben, damit derselbe Dialog sowohl für
+    Verspätungs-Vorfälle als auch für allgemeine Mitarbeiter-Screenshots genutzt werden kann.
+    """
 
     _BILD_FILTER = "Bilder (*.png *.jpg *.jpeg *.bmp *.webp)"
 
-    def __init__(self, verspaetung_id: int, titel: str, parent=None):
+    def __init__(self, titel: str, lade_fn, pfad_fn, registrieren_fn, loeschen_fn, parent=None):
         super().__init__(parent)
-        self._verspaetung_id = verspaetung_id
+        self._lade_fn = lade_fn
+        self._pfad_fn = pfad_fn
+        self._registrieren_fn = registrieren_fn
+        self._loeschen_fn = loeschen_fn
         self.setWindowTitle(f"📷  Screenshots – {titel}")
         self.setMinimumSize(600, 440)
         self._build_ui()
@@ -2037,7 +2048,7 @@ class _ScreenshotsDialog(QDialog):
 
     def _lade(self):
         self._liste.clear()
-        for s in screenshots_laden(self._verspaetung_id):
+        for s in self._lade_fn():
             pfad = s.get("dateipfad", "")
             item = QListWidgetItem(os.path.basename(pfad))
             if pfad and os.path.isfile(pfad):
@@ -2066,9 +2077,9 @@ class _ScreenshotsDialog(QDialog):
         for quelle in pfade:
             try:
                 ext = os.path.splitext(quelle)[1] or ".png"
-                ziel = screenshot_pfad_fuer(self._verspaetung_id, ext)
+                ziel = self._pfad_fn(ext)
                 shutil.copy2(quelle, str(ziel))
-                screenshot_registrieren(self._verspaetung_id, str(ziel))
+                self._registrieren_fn(str(ziel))
             except Exception as exc:
                 QMessageBox.warning(self, "Fehler", f"Screenshot konnte nicht angehängt werden:\n{exc}")
         self._lade()
@@ -2085,10 +2096,10 @@ class _ScreenshotsDialog(QDialog):
             )
             return
         try:
-            ziel = screenshot_pfad_fuer(self._verspaetung_id, ".png")
+            ziel = self._pfad_fn(".png")
             if not img.save(str(ziel)):
                 raise RuntimeError("Bild konnte nicht gespeichert werden.")
-            screenshot_registrieren(self._verspaetung_id, str(ziel))
+            self._registrieren_fn(str(ziel))
         except Exception as exc:
             QMessageBox.warning(self, "Fehler", f"Screenshot konnte nicht angehängt werden:\n{exc}")
             return
@@ -2124,7 +2135,7 @@ class _ScreenshotsDialog(QDialog):
         if antwort != QMessageBox.StandardButton.Yes:
             return
         try:
-            screenshot_loeschen(item.data(Qt.ItemDataRole.UserRole))
+            self._loeschen_fn(item.data(Qt.ItemDataRole.UserRole))
         except Exception as exc:
             QMessageBox.critical(self, "Fehler", str(exc))
             return
@@ -2918,14 +2929,14 @@ class MitarbeiterDokumenteWidget(QWidget):
 
         # ── Statistik-Tabelle ─────────────────────────────────────────────────
         self._stat_table = QTableWidget()
-        self._stat_table.setColumnCount(7)
+        self._stat_table.setColumnCount(8)
         self._stat_table.setHorizontalHeaderLabels([
             "Mitarbeiter", "Anzahl", "Ø Min.", "Min. Min.", "Max. Min.",
-            "Häufigster Dienst", "Letztes Datum",
+            "Häufigster Dienst", "Letztes Datum", "Screenshots",
         ])
         hh = self._stat_table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for c in range(1, 7):
+        for c in range(1, 8):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         self._stat_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._stat_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -2935,6 +2946,19 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._stat_table.setSortingEnabled(True)
         self._stat_table.itemSelectionChanged.connect(self._stat_ma_gewaehlt)
         layout.addWidget(self._stat_table, 1)
+
+        ma_btn_row = QHBoxLayout()
+        ma_btn_row.setSpacing(8)
+        ma_btn_row.addStretch()
+        self._stat_btn_ma_screenshots = _btn_light("📷  Screenshots (Mitarbeiter) verwalten")
+        self._stat_btn_ma_screenshots.setEnabled(False)
+        self._stat_btn_ma_screenshots.setToolTip(
+            "Allgemeine Screenshots zum gewählten Mitarbeiter anhängen, ansehen oder entfernen "
+            "(unabhängig von einem einzelnen Vorfall)"
+        )
+        self._stat_btn_ma_screenshots.clicked.connect(self._stat_mitarbeiter_screenshots_verwalten)
+        ma_btn_row.addWidget(self._stat_btn_ma_screenshots)
+        layout.addLayout(ma_btn_row)
 
         # ── Detail-Tabelle (Einzelvorfälle des gewählten MA) ──────────────────
         self._stat_detail_label = QLabel("Alle Vorfälle des gewählten Mitarbeiters:")
@@ -3086,7 +3110,14 @@ class MitarbeiterDokumenteWidget(QWidget):
         farben = [QColor("#fff8e1"), QColor("#ffecb3"), QColor("#ffe082")]
         for row, (ma, anz, avg, mn, mx, dienst, letztes) in enumerate(zeilen):
             farbe = farben[0] if anz >= 5 else (farben[1] if anz >= 3 else QColor("#f9f9f9"))
-            werte = [ma, str(anz), str(avg), str(mn), str(mx), dienst, letztes]
+            try:
+                anzahl_ma_screenshots = len(mitarbeiter_screenshots_laden(ma))
+            except Exception:
+                anzahl_ma_screenshots = 0
+            werte = [
+                ma, str(anz), str(avg), str(mn), str(mx), dienst, letztes,
+                f"📷 {anzahl_ma_screenshots}" if anzahl_ma_screenshots else "—",
+            ]
             for col, wert in enumerate(werte):
                 item = QTableWidgetItem(wert)
                 item.setBackground(farbe)
@@ -3102,6 +3133,7 @@ class MitarbeiterDokumenteWidget(QWidget):
                         pass
                 self._stat_table.setItem(row, col, item)
         self._stat_table.setSortingEnabled(True)
+        self._stat_btn_ma_screenshots.setEnabled(False)
 
         # ── KPI-Zeile aktualisieren ───────────────────────────────────────────
         alle_min = [e.get("verspaetung_min") or 0 for e in gefiltert if (e.get("verspaetung_min") or 0) > 0]
@@ -3122,8 +3154,10 @@ class MitarbeiterDokumenteWidget(QWidget):
         row = self._stat_table.currentRow()
         ma_item = self._stat_table.item(row, 0)
         if not ma_item:
+            self._stat_btn_ma_screenshots.setEnabled(False)
             return
         ma_name = ma_item.text()
+        self._stat_btn_ma_screenshots.setEnabled(True)
         vorfaelle = [e for e in self._stat_eintraege if e.get("mitarbeiter") == ma_name]
         vorfaelle.sort(
             key=lambda e: (
@@ -3183,10 +3217,50 @@ class MitarbeiterDokumenteWidget(QWidget):
         e = self._stat_detail_aktueller_eintrag()
         if not e:
             return
+        vorfall_id = e["id"]
         titel = f"{e.get('mitarbeiter', '')} – {e.get('datum', '')}"
-        dlg = _ScreenshotsDialog(e["id"], titel, parent=self)
+        dlg = _ScreenshotsDialog(
+            titel,
+            lade_fn=lambda: screenshots_laden(vorfall_id),
+            pfad_fn=lambda ext: screenshot_pfad_fuer(vorfall_id, ext),
+            registrieren_fn=lambda p: screenshot_registrieren(vorfall_id, p),
+            loeschen_fn=screenshot_loeschen,
+            parent=self,
+        )
         dlg.exec()
         self._stat_ma_gewaehlt()  # Screenshot-Anzahl aktualisieren
+
+    def _stat_mitarbeiter_screenshots_verwalten(self):
+        """Öffnet den Screenshots-Dialog für den in der Statistik-Tabelle gewählten Mitarbeiter."""
+        row = self._stat_table.currentRow()
+        ma_item = self._stat_table.item(row, 0)
+        if not ma_item:
+            return
+        ma_name = ma_item.text()
+        dlg = _ScreenshotsDialog(
+            ma_name,
+            lade_fn=lambda: mitarbeiter_screenshots_laden(ma_name),
+            pfad_fn=lambda ext: mitarbeiter_screenshot_pfad_fuer(ma_name, ext),
+            registrieren_fn=lambda p: mitarbeiter_screenshot_registrieren(ma_name, p),
+            loeschen_fn=mitarbeiter_screenshot_loeschen,
+            parent=self,
+        )
+        dlg.exec()
+        self._versp_statistik_ma_screenshots_spalte_aktualisieren()
+
+    def _versp_statistik_ma_screenshots_spalte_aktualisieren(self):
+        """Aktualisiert nur die Screenshot-Anzahl-Zelle der aktuell gewählten Mitarbeiter-Zeile."""
+        row = self._stat_table.currentRow()
+        ma_item = self._stat_table.item(row, 0)
+        if not ma_item:
+            return
+        try:
+            anzahl = len(mitarbeiter_screenshots_laden(ma_item.text()))
+        except Exception:
+            anzahl = 0
+        item = self._stat_table.item(row, 7)
+        if item:
+            item.setText(f"📷 {anzahl}" if anzahl else "—")
 
     def _versp_statistik_excel_export(self):
         """Exportiert die aktuell gefilterte Statistik (Von/Bis/Mitarbeiter) als Excel-Datei."""

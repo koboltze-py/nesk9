@@ -25,6 +25,24 @@ Format: `[Datum] Beschreibung – betroffene Dateien`
 #### `requirements.txt`
 - `reportlab` ergänzt (für PDF-Export)
 
+### Nachtrag: Screenshots auch direkt am Mitarbeiter anheften (nicht nur je Vorfall)
+
+#### `functions/verspaetung_db.py`
+- Neue Tabelle `mitarbeiter_screenshots` (mitarbeiter, dateipfad, erstellt_am) + Funktionen
+  `mitarbeiter_screenshot_pfad_fuer()`, `mitarbeiter_screenshot_registrieren()`,
+  `mitarbeiter_screenshots_laden()`, `mitarbeiter_screenshot_loeschen()`
+- Dateien liegen unter `Daten/Spät/Screenshots_Mitarbeiter/`
+
+#### `database/turso_sync.py`
+- `TABLE_MAP` um `("verspaetungen.db", "mitarbeiter_screenshots")` → `vers__ma_screenshots` erweitert
+
+#### `gui/mitarbeiter_dokumente.py`
+- `_ScreenshotsDialog` generalisiert (nimmt jetzt `lade_fn`/`pfad_fn`/`registrieren_fn`/`loeschen_fn`
+  statt fest verdrahteter Vorfall-Funktionen), damit derselbe Dialog für Vorfälle UND Mitarbeiter nutzbar ist
+- Statistik-Tabelle (obere, aggregierte Mitarbeiter-Übersicht) hat jetzt Spalte "Screenshots" +
+  Button "📷 Screenshots (Mitarbeiter) verwalten" – erlaubt allgemeine Screenshots pro Mitarbeiter,
+  unabhängig von einem einzelnen Verspätungs-Vorfall
+
 ---
 
 ## 07.08.2026 – v3.9.2

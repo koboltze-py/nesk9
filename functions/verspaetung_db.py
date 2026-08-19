@@ -12,6 +12,9 @@ _DB_PFAD = Path(_BASE_DIR) / "database SQL" / "verspaetungen.db"
 # Ablageort für angehängte Screenshots zu einzelnen Vorfällen
 SCREENSHOT_DIR = Path(_BASE_DIR) / "Daten" / "Spät" / "Screenshots"
 
+# Ablageort für allgemeine, an einen Mitarbeiter (statt an einen einzelnen Vorfall) angehängte Screenshots
+MITARBEITER_SCREENSHOT_DIR = Path(_BASE_DIR) / "Daten" / "Spät" / "Screenshots_Mitarbeiter"
+
 
 def _connect() -> sqlite3.Connection:
     """Gibt eine Verbindung mit WAL-Modus und busy_timeout zurück."""
@@ -57,6 +60,14 @@ def _init_db():
         CREATE TABLE IF NOT EXISTS verspaetungen_screenshots (
             id               INTEGER PRIMARY KEY AUTOINCREMENT,
             verspaetung_id   INTEGER NOT NULL,
+            dateipfad        TEXT NOT NULL,
+            erstellt_am      TEXT NOT NULL
+        )
+        """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS mitarbeiter_screenshots (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            mitarbeiter      TEXT NOT NULL,
             dateipfad        TEXT NOT NULL,
             erstellt_am      TEXT NOT NULL
         )
@@ -277,5 +288,71 @@ def screenshot_loeschen(screenshot_id: int) -> None:
     try:
         from database.turso_sync import push_delete
         push_delete(str(_DB_PFAD), "verspaetungen_screenshots", screenshot_id)
+    except Exception:
+        pass
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Screenshots je Mitarbeiter (mitarbeiter_screenshots) – unabhängig von einem
+#  einzelnen Vorfall, z. B. für allgemeine Notizen/Belege zu einem Mitarbeiter
+# ══════════════════════════════════════════════════════════════════════════════
+
+def mitarbeiter_screenshot_pfad_fuer(mitarbeiter: str, erweiterung: str = ".png") -> Path:
+    """Erzeugt einen neuen, eindeutigen Ziel-Dateipfad für einen Mitarbeiter-Screenshot."""
+    MITARBEITER_SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    if not erweiterung.startswith("."):
+        erweiterung = "." + erweiterung
+    name_slug = "".join(c if c.isalnum() else "_" for c in mitarbeiter).strip("_") or "unbekannt"
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S%f")
+    return MITARBEITER_SCREENSHOT_DIR / f"{name_slug}_{ts}{erweiterung}"
+
+
+def mitarbeiter_screenshot_registrieren(mitarbeiter: str, dateipfad: str) -> int:
+    """Trägt einen bereits auf der Festplatte liegenden Screenshot für einen Mitarbeiter in die DB ein."""
+    _init_db()
+    now = datetime.now().isoformat(timespec="seconds")
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO mitarbeiter_screenshots (mitarbeiter, dateipfad, erstellt_am) "
+            "VALUES (?, ?, ?)",
+            (mitarbeiter, str(dateipfad), now),
+        )
+        conn.commit()
+        new_id = cur.lastrowid
+    _push("mitarbeiter_screenshots", new_id)
+    return new_id
+
+
+def mitarbeiter_screenshots_laden(mitarbeiter: str) -> list[dict]:
+    """Alle Screenshots zu einem Mitarbeiter zurückgeben (neueste zuerst)."""
+    _init_db()
+    with _connect() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM mitarbeiter_screenshots "
+            "WHERE mitarbeiter = ? ORDER BY erstellt_am DESC",
+            (mitarbeiter,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def mitarbeiter_screenshot_loeschen(screenshot_id: int) -> None:
+    """Mitarbeiter-Screenshot-Eintrag (und die zugehörige Datei) löschen."""
+    _init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT dateipfad FROM mitarbeiter_screenshots WHERE id = ?",
+            (screenshot_id,),
+        ).fetchone()
+        conn.execute("DELETE FROM mitarbeiter_screenshots WHERE id = ?", (screenshot_id,))
+        conn.commit()
+    if row:
+        try:
+            Path(row[0]).unlink(missing_ok=True)
+        except Exception:
+            pass
+    try:
+        from database.turso_sync import push_delete
+        push_delete(str(_DB_PFAD), "mitarbeiter_screenshots", screenshot_id)
     except Exception:
         pass
