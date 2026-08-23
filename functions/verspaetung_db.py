@@ -3,8 +3,10 @@ Verspätungs-Datenbank
 Protokollierung von Meldungen über unpünktlichen Dienstantritt.
 """
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
+from typing import Iterator
 from config import BASE_DIR as _BASE_DIR
 
 _DB_PFAD = Path(_BASE_DIR) / "database SQL" / "verspaetungen.db"
@@ -16,13 +18,29 @@ SCREENSHOT_DIR = Path(_BASE_DIR) / "Daten" / "Spät" / "Screenshots"
 MITARBEITER_SCREENSHOT_DIR = Path(_BASE_DIR) / "Daten" / "Spät" / "Screenshots_Mitarbeiter"
 
 
-def _connect() -> sqlite3.Connection:
-    """Gibt eine Verbindung mit WAL-Modus und busy_timeout zurück."""
+# verspaetungen.db liegt in einem OneDrive-synchronisierten Ordner. Der frühere
+# WAL-Modus erzeugt zusätzliche "-wal"/"-shm"-Dateien, und die Verbindung wurde
+# über "with _connect() as conn:" nie explizit geschlossen (der Context-Manager
+# von sqlite3.Connection committet nur, schließt aber nicht) – das konnte dazu
+# führen, dass OneDrive die Datei sperrt/synchronisiert, während die App kurz
+# danach erneut eine Verbindung öffnen wollte (spürbar als kurzes "Einfrieren"
+# der Oberfläche, z. B. beim Wechsel zwischen den Verspätungs-Tabs). Daher wie
+# bei schulungen.db: klassischer Rollback-Journal-Modus (DELETE) statt WAL,
+# und die Verbindung wird nach jedem Zugriff garantiert wieder geschlossen.
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(_DB_PFAD, timeout=5)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous  = NORMAL")
-    conn.execute("PRAGMA busy_timeout  = 5000")
-    return conn
+    try:
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA synchronous  = FULL")
+        conn.execute("PRAGMA busy_timeout  = 5000")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _push(table: str, row_id: int) -> None:
