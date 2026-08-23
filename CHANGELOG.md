@@ -5,6 +5,46 @@ Format: `[Datum] Beschreibung – betroffene Dateien`
 
 ---
 
+## 23.08.2026 – v3.10.0 (Branch `stapel`, gemergt in `main`)
+
+### Neu: Stapelerfassung für Verspätungen aus mehreren Dienstplänen
+
+#### `gui/verspaetung_stapelerfassung.py` (neu)
+- Neuer Button "📚 Stapelerfassung" neben "⏰ Verspätung erfassen" (Mitarbeiter → Verspätung)
+- 2-stufiger Workflow-Dialog: 1) mehrere Dienstplan-Excel-Dateien eines Zeitraums auswählen
+  (automatische Datumserkennung, korrigierbar), 2) kombinierte Liste aller eingeteilten
+  Mitarbeiter (Tag- + Nachtschicht) mit Status (Offen/Bereits in DB/Erfasst/Kein Vorfall),
+  Filter (Suche/Datum/"Nur offene anzeigen") und pro Zeile Button "✏ Erfassen", der den
+  bekannten Verspätungs-Dialog vorbefüllt (Datum, Dienst, Soll-Beginn, Ist-Zeit aus dem
+  Dienstplan, Notiz als Begründung) – jede Bestätigung speichert sofort, Nutzer bleibt
+  jederzeit in Kontrolle.
+- Zusätzliches Feld "Schichtleiter/in" befüllt "Aufgenommen von" automatisch für die
+  gesamte Sitzung.
+- Duplikat-Erkennung gegen bestehende DB-Einträge, automatische Zusammenführung bei
+  vertauschtem Vor-/Nachnamen im Dienstplan.
+
+#### `gui/mitarbeiter_dokumente.py`
+- `_VerspaetungDialog`: Schnellauswahl-Button "+15 Minuten" ergänzt.
+
+### Fix: verspaetungen.db fror App beim Tab-Wechsel Statistik → Protokoll dauerhaft ein
+
+#### `functions/verspaetung_db.py`
+- `_connect()` von WAL-Modus (Verbindung wurde über `with` nie explizit geschlossen) auf
+  klassischen DELETE-Journal-Modus mit garantiertem `conn.close()` umgestellt (identisches
+  Muster wie zuvor bei `schulungen_db.py`) – vermeidet Konflikte mit OneDrive-Sync.
+- Neue Bulk-Funktionen `mitarbeiter_screenshot_anzahl_alle()` und
+  `screenshot_anzahl_fuer_ids()` ersetzen ein N+1-Abfragemuster (bis zu ~200 einzelne
+  DB-Verbindungen für Screenshot-Zählungen).
+
+#### `gui/mitarbeiter_dokumente.py`
+- Eigentliche Ursache des Einfrierens gefunden: `_versp_table`/`_stat_table`/
+  `_stat_detail_table` haben mehrere `ResizeToContents`-Spalten, die bei Massen-Befüllung
+  (hunderte Zeilen) während eines laufenden Tab-Wechsels zu einer O(Zeilen²)-Neuberechnung
+  führten. Fix: Resize-Modi werden vor der Befüllung auf `Fixed` umgeschaltet und danach
+  wiederhergestellt + einmalig `resizeColumnsToContents()`.
+
+---
+
 ## 19.08.2026 – Branch `versp` (noch nicht in main gemergt)
 
 ### Verspätungs-Statistik: Excel-/PDF-Export + Screenshots je Vorfall

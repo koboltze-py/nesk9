@@ -202,6 +202,34 @@ card.set_value("48")  # Wert dynamisch aktualisieren
 - Zweite Filterzeile im Tab „Verspätung“: Mitarbeiter-Dropdown (`_versp_combo_mitarbeiter`) + Sortier-Dropdown (`_versp_combo_sort`) mit 7 Optionen (Datum auf-/absteigend, Mitarbeiter A–Z/Z–A, Verspätung in Minuten auf-/absteigend, Anzahl Verspätungen je Mitarbeiter)
 - `_versp_mitarbeiter_aktualisieren()` befüllt den Mitarbeiter-Filter aus allen bekannten Namen; Mitarbeiter-Zellen zeigen die Anzahl der Verspätungen im aktuellen Filter als Tooltip
 
+### Stapelerfassung für Verspätungen _(neu, 23.08.2026, `gui/verspaetung_stapelerfassung.py`)_
+- Button „📚 Stapelerfassung“ neben „⏰ Verspätung erfassen“ (nur bei Kategorie „Verspätung“ sichtbar)
+- `StapelerfassungDialog`: 2-stufiger Workflow (QStackedWidget)
+  1. Mehrfachauswahl von Dienstplan-Excel-Dateien eines Zeitraums, automatische
+     Datumserkennung je Datei (editierbar via `QDateEdit`)
+  2. Kombinierte, filterbare Liste aller eingeteilten Mitarbeiter (Tag- + Nachtschicht)
+     mit Status ○ Offen / 🔵 Bereits in DB / ✅ Erfasst / ➖ Kein Vorfall; pro Zeile
+     öffnet „✏ Erfassen“ die bestehende `_VerspaetungDialog`-Klasse vorbefüllt mit
+     Datum/Dienst/Soll-Beginn und der im Dienstplan hinterlegten Zeit/Notiz – jede
+     Bestätigung speichert sofort in die DB (kein separater Commit-Schritt)
+  - Feld „Schichtleiter/in“ befüllt „Aufgenommen von“ automatisch für die gesamte Sitzung
+  - Duplikat-Erkennung gegen bestehende `verspaetungen`-Einträge je Tag, inkl. Erkennung
+    vertauschter Vor-/Nachnamen im Dienstplan (`_kanonischer_dienst()`,
+    `_finde_kanonischen_namen`-ähnliche Logik direkt in der Datei)
+- `_VerspaetungDialog` (in `gui/mitarbeiter_dokumente.py`): Schnellauswahl-Button
+  „+15 Minuten“ ergänzt
+
+### Fix: Einfrieren beim Tab-Wechsel Statistik → Protokoll _(23.08.2026)_
+- Ursache: `_versp_table`/`_stat_table`/`_stat_detail_table` haben mehrere
+  `ResizeToContents`-Spalten; Massen-Befüllung (hunderte Zeilen) während eines laufenden
+  Tab-Wechsels löste eine O(Zeilen²)-Spaltenbreiten-Neuberechnung aus
+- Fix: Resize-Modi werden vor der Befüllung auf `Fixed` umgeschaltet, danach
+  wiederhergestellt + einmalig `resizeColumnsToContents()` (in `_versp_lade()`,
+  `_versp_statistik_lade()`, `_stat_ma_gewaehlt()`)
+- Zusätzlich N+1-Query-Muster bei Screenshot-Zählungen durch Bulk-Abfragen ersetzt
+  (`mitarbeiter_screenshot_anzahl_alle()`, `screenshot_anzahl_fuer_ids()` in
+  `functions/verspaetung_db.py`)
+
 ---
 
 ## `gui/uebergabe.py` – Übergabeprotokolle

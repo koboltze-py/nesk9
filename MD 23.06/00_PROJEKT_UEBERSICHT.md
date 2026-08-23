@@ -1,11 +1,11 @@
-# Nesk3 – Projektübersicht (Stand: 07.08.2026 / v3.9.2)
+# Nesk3 – Projektübersicht (Stand: 23.08.2026 / v3.10.0)
 
 ## Allgemein
 
 | Eigenschaft | Wert |
 |---|---|
 | **Anwendungsname** | Nesk3 – DRK Flughafen Köln |
-| **Version** | 3.9.2 |
+| **Version** | 3.10.0 |
 | **Organisation** | Deutsches Rotes Kreuz – Erste-Hilfe-Station Flughafen Köln/Bonn |
 | **Sprache** | Python 3.13 |
 | **GUI-Framework** | PySide6 (Qt 6) |

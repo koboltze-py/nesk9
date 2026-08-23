@@ -1,10 +1,38 @@
-# Changelog-Zusammenfassung (v3.4.0 – v3.9.2)
+# Changelog-Zusammenfassung (v3.4.0 – v3.10.0)
 
 > Vollständiger Changelog: `CHANGELOG.md` im Projektverzeichnis
 
 ---
 
-## v3.9.2 (aktuell, 07.08.2026)
+## v3.10.0 (aktuell, 23.08.2026)
+
+### Stapelerfassung für Verspätungen + echter Fix des Tab-Wechsel-Einfrierens
+
+**`gui/verspaetung_stapelerfassung.py`** (neu)
+- Neuer Button "📚 Stapelerfassung": mehrere Dienstplan-Dateien eines Zeitraums einlesen,
+  kombinierte Mitarbeiterliste im Workflow abarbeiten (pro Zeile "Erfassen" öffnet den
+  bekannten Verspätungs-Dialog vorbefüllt, sofortiges Speichern), Schichtleiter-Feld für
+  automatisches "Aufgenommen von", Duplikat-Erkennung gegen bestehende DB-Einträge.
+
+**`functions/verspaetung_db.py`**
+- Bugfix: App fror beim Tab-Wechsel Statistik → Verspätungs-Protokoll dauerhaft ein.
+  Ursache 1: `_connect()` nutzte WAL-Modus ohne garantiertes `conn.close()` (OneDrive-Sync-
+  Konflikt, gleiches Muster wie zuvor bei `schulungen_db.py`) → auf DELETE-Journal-Modus
+  mit `@contextmanager` umgestellt.
+  Ursache 2 (der eigentliche Auslöser): `_versp_table`/`_stat_table`/`_stat_detail_table`
+  haben mehrere `ResizeToContents`-Spalten, die bei Massen-Befüllung während eines
+  laufenden Tab-Wechsels zu einer O(Zeilen²)-Neuberechnung führten (`gui/mitarbeiter_dokumente.py`,
+  Fix: Resize-Modi kurzzeitig auf `Fixed` umschalten).
+- N+1-Query-Muster bei Screenshot-Zählungen durch Bulk-Funktionen
+  `mitarbeiter_screenshot_anzahl_alle()`/`screenshot_anzahl_fuer_ids()` ersetzt.
+
+**Datenqualität (verspaetungen.db + Nesk-Mitarbeiter-DB)**
+- Mehrere Tippfehler-Dubletten im Feld `mitarbeiter` zusammengeführt (z. B. "Isa, Donica"/
+  "Isa, Donika", "Hassainia, Anouar"/"Hassainai, Anouar" u. a.), lokal und in Turso.
+
+---
+
+## v3.9.2 (07.08.2026)
 
 ### Schulungen – "informiert" wird jetzt zuverlässig gespeichert (OneDrive-Sync-Fix) + Turso-Cloud-Sync
 
