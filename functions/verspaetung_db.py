@@ -288,6 +288,23 @@ def screenshots_laden(verspaetung_id: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+def screenshot_anzahl_fuer_ids(verspaetung_ids: list[int]) -> dict[int, int]:
+    """Anzahl Screenshots je Vorfall-ID in EINER Abfrage (statt einer Verbindung
+    je Vorfall) – wichtig für Listen mit vielen Einträgen (Statistik-Tab)."""
+    ids = [i for i in dict.fromkeys(verspaetung_ids) if i is not None]
+    if not ids:
+        return {}
+    _init_db()
+    with _connect() as conn:
+        platzhalter = ",".join("?" * len(ids))
+        rows = conn.execute(
+            f"SELECT verspaetung_id, COUNT(*) FROM verspaetungen_screenshots "
+            f"WHERE verspaetung_id IN ({platzhalter}) GROUP BY verspaetung_id",
+            ids,
+        ).fetchall()
+        return {r[0]: r[1] for r in rows}
+
+
 def screenshot_loeschen(screenshot_id: int) -> None:
     """Screenshot-Eintrag (und die zugehörige Datei) löschen."""
     _init_db()
@@ -352,6 +369,17 @@ def mitarbeiter_screenshots_laden(mitarbeiter: str) -> list[dict]:
             (mitarbeiter,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def mitarbeiter_screenshot_anzahl_alle() -> dict[str, int]:
+    """Anzahl Screenshots je Mitarbeiter in EINER Abfrage (statt einer Verbindung
+    je Mitarbeiter) – wichtig für die Statistik-Tabelle mit vielen Mitarbeitern."""
+    _init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT mitarbeiter, COUNT(*) FROM mitarbeiter_screenshots GROUP BY mitarbeiter"
+        ).fetchall()
+        return {r[0]: r[1] for r in rows}
 
 
 def mitarbeiter_screenshot_loeschen(screenshot_id: int) -> None:

@@ -60,10 +60,12 @@ from functions.verspaetung_db import (
     screenshot_registrieren,
     screenshots_laden,
     screenshot_loeschen,
+    screenshot_anzahl_fuer_ids,
     mitarbeiter_screenshot_pfad_fuer,
     mitarbeiter_screenshot_registrieren,
     mitarbeiter_screenshots_laden,
     mitarbeiter_screenshot_loeschen,
+    mitarbeiter_screenshot_anzahl_alle,
 )
 from functions.verspaetung_functions import (
     erstelle_verspaetungs_dokument,
@@ -3114,15 +3116,25 @@ class MitarbeiterDokumenteWidget(QWidget):
         zeilen.sort(key=lambda x: x[1], reverse=True)
 
         # ── Tabelle befüllen ──────────────────────────────────────────────────
+        # Screenshot-Anzahl für ALLE Mitarbeiter in EINER Abfrage laden (statt
+        # einer eigenen DB-Verbindung je Zeile - vermeidet Verbindungsstau bei
+        # vielen Mitarbeitern auf dem OneDrive-synchronisierten DB-Ordner).
+        try:
+            ma_screenshot_anzahl = mitarbeiter_screenshot_anzahl_alle()
+        except Exception:
+            ma_screenshot_anzahl = {}
+
         self._stat_table.setSortingEnabled(False)
+        self._stat_table.setUpdatesEnabled(False)
+        stat_hh = self._stat_table.horizontalHeader()
+        _stat_resize_modes = [stat_hh.sectionResizeMode(c) for c in range(self._stat_table.columnCount())]
+        for c in range(self._stat_table.columnCount()):
+            stat_hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
         self._stat_table.setRowCount(len(zeilen))
         farben = [QColor("#fff8e1"), QColor("#ffecb3"), QColor("#ffe082")]
         for row, (ma, anz, avg, mn, mx, dienst, letztes) in enumerate(zeilen):
             farbe = farben[0] if anz >= 5 else (farben[1] if anz >= 3 else QColor("#f9f9f9"))
-            try:
-                anzahl_ma_screenshots = len(mitarbeiter_screenshots_laden(ma))
-            except Exception:
-                anzahl_ma_screenshots = 0
+            anzahl_ma_screenshots = ma_screenshot_anzahl.get(ma, 0)
             werte = [
                 ma, str(anz), str(avg), str(mn), str(mx), dienst, letztes,
                 f"📷 {anzahl_ma_screenshots}" if anzahl_ma_screenshots else "—",
@@ -3141,6 +3153,10 @@ class MitarbeiterDokumenteWidget(QWidget):
                     except ValueError:
                         pass
                 self._stat_table.setItem(row, col, item)
+        for c, modus in enumerate(_stat_resize_modes):
+            stat_hh.setSectionResizeMode(c, modus)
+        self._stat_table.resizeColumnsToContents()
+        self._stat_table.setUpdatesEnabled(True)
         self._stat_table.setSortingEnabled(True)
         self._stat_btn_ma_screenshots.setEnabled(False)
 
@@ -3179,13 +3195,22 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._stat_detail_table.setVisible(True)
         self._stat_detail_btn_row.setVisible(True)
         self._stat_btn_screenshots.setEnabled(False)
+        self._stat_detail_table.setUpdatesEnabled(False)
+        detail_hh = self._stat_detail_table.horizontalHeader()
+        _detail_resize_modes = [detail_hh.sectionResizeMode(c) for c in range(self._stat_detail_table.columnCount())]
+        for c in range(self._stat_detail_table.columnCount()):
+            detail_hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
         self._stat_detail_table.setRowCount(len(vorfaelle))
+        # Screenshot-Anzahl für ALLE Vorfälle in EINER Abfrage laden (statt einer
+        # eigenen DB-Verbindung je Vorfall - vermeidet Verbindungsstau bei vielen
+        # Vorfällen auf dem OneDrive-synchronisierten DB-Ordner).
+        try:
+            screenshot_anzahl = screenshot_anzahl_fuer_ids([e["id"] for e in vorfaelle])
+        except Exception:
+            screenshot_anzahl = {}
         for row, e in enumerate(vorfaelle):
             vmin = e.get("verspaetung_min") or 0
-            try:
-                anzahl_screenshots = len(screenshots_laden(e["id"]))
-            except Exception:
-                anzahl_screenshots = 0
+            anzahl_screenshots = screenshot_anzahl.get(e["id"], 0)
             zeile = [
                 e.get("datum", ""),
                 e.get("dienst", ""),
@@ -3203,6 +3228,10 @@ class MitarbeiterDokumenteWidget(QWidget):
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, e["id"])
                 self._stat_detail_table.setItem(row, col, item)
+        for c, modus in enumerate(_detail_resize_modes):
+            detail_hh.setSectionResizeMode(c, modus)
+        self._stat_detail_table.resizeColumnsToContents()
+        self._stat_detail_table.setUpdatesEnabled(True)
 
     def _stat_detail_auswahl_geaendert(self):
         hat_auswahl = self._stat_detail_table.currentRow() >= 0
@@ -3782,6 +3811,19 @@ class MitarbeiterDokumenteWidget(QWidget):
             eintraege.sort(key=_datum_key, reverse=True)
 
         self._versp_eintraege = eintraege
+        # Updates waehrend der Massen-Befuellung aussetzen: mit mehreren
+        # ResizeToContents-Spalten wuerde sonst jede einzelne setItem()-Zeile
+        # eine Spaltenbreiten-Neuberechnung ueber die GESAMTE Tabelle ausloesen
+        # (O(Zeilen^2)) - das fuehrte bei vielen Eintraegen dazu, dass die App
+        # beim Tab-Wechsel minutenlang eingefroren wirkte. setUpdatesEnabled()
+        # allein reicht NICHT, da QHeaderView.ResizeToContents unabhaengig vom
+        # Viewport-Repaint auf jede Modelländerung reagiert - daher zusaetzlich
+        # kurzzeitig auf Fixed umschalten und am Ende einmalig neu berechnen.
+        versp_hh = self._versp_table.horizontalHeader()
+        _versp_resize_modes = [versp_hh.sectionResizeMode(c) for c in range(self._versp_table.columnCount())]
+        self._versp_table.setUpdatesEnabled(False)
+        for c in range(self._versp_table.columnCount()):
+            versp_hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
         self._versp_table.setRowCount(len(eintraege))
         for row, e in enumerate(eintraege):
             vmin = e.get("verspaetung_min") or 0
@@ -3814,6 +3856,10 @@ class MitarbeiterDokumenteWidget(QWidget):
                         item.setToolTip(f"{anz} Verspätung{'en' if anz != 1 else ''} im aktuellen Filter")
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter if col in (2, 3, 4, 5, 7) else Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self._versp_table.setItem(row, col, item)
+        for c, modus in enumerate(_versp_resize_modes):
+            versp_hh.setSectionResizeMode(c, modus)
+        self._versp_table.resizeColumnsToContents()
+        self._versp_table.setUpdatesEnabled(True)
         n = len(eintraege)
         self._versp_treffer_lbl.setText(f"{n} Eintrag{'e' if n != 1 else ''}")
         self._versp_auswahl_geaendert()
