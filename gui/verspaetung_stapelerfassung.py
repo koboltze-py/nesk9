@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QComboBox,
     QStackedWidget, QWidget, QDateEdit, QCheckBox, QFileDialog, QMenu,
+    QCompleter,
 )
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QFont, QColor
@@ -31,6 +32,7 @@ from functions.verspaetung_db import (
     verspaetung_speichern,
     verspaetung_aktualisieren,
     lade_verspaetungen_fuer_datum,
+    lade_verspaetungen,
 )
 from functions.verspaetung_functions import (
     erstelle_verspaetungs_dokument,
@@ -312,6 +314,27 @@ class StapelerfassungDialog(QDialog):
             "padding:8px 12px; font-size:12px;"
         )
         v.addWidget(info)
+
+        schicht_row = QHBoxLayout()
+        schicht_row.addWidget(QLabel("Schichtleiter/in (für »Aufgenommen von«):"))
+        self._schichtleiter_edit = QLineEdit()
+        self._schichtleiter_edit.setPlaceholderText("Name Schichtleiter/in – gilt für die gesamte Sitzung")
+        self._schichtleiter_edit.setMinimumWidth(260)
+        try:
+            bekannte_namen = sorted({
+                e.get("aufgenommen_von", "").strip()
+                for e in lade_verspaetungen()
+                if e.get("aufgenommen_von", "").strip()
+            })
+        except Exception:
+            bekannte_namen = []
+        if bekannte_namen:
+            completer = QCompleter(bekannte_namen, self._schichtleiter_edit)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            self._schichtleiter_edit.setCompleter(completer)
+        schicht_row.addWidget(self._schichtleiter_edit)
+        schicht_row.addStretch()
+        v.addLayout(schicht_row)
 
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("Suche:"))
@@ -625,6 +648,9 @@ class StapelerfassungDialog(QDialog):
         }
         if z.get("notiz"):
             vorbefuellung["begruendung"] = z["notiz"]
+        schichtleiter = self._schichtleiter_edit.text().strip()
+        if schichtleiter:
+            vorbefuellung["aufgenommen_von"] = schichtleiter
         bestehend = z.get("bestehender_eintrag")
         if bestehend:
             vorbefuellung.update({
