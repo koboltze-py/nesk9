@@ -329,6 +329,11 @@ class StapelerfassungDialog(QDialog):
 
         self._filter_nur_offene = QCheckBox("Nur offene Einträge anzeigen")
         self._filter_nur_offene.setChecked(True)
+        self._filter_nur_offene.setToolTip(
+            "Blendet bereits erfasste und übersprungene Zeilen aus dieser Sitzung aus.\n"
+            "Bereits in der Datenbank vorhandene Einträge (🔵) werden trotzdem\n"
+            "immer angezeigt, damit sie nicht übersehen werden."
+        )
         self._filter_nur_offene.toggled.connect(self._tabelle_neu_aufbauen)
         filter_row.addWidget(self._filter_nur_offene)
         filter_row.addStretch()
@@ -505,7 +510,10 @@ class StapelerfassungDialog(QDialog):
                 continue
             if datum_filter and z["datum"] != datum_filter:
                 continue
-            if nur_offene and z["status"] != "offen":
+            # Bereits in der DB vorhandene Einträge ("vorhanden") bleiben trotz
+            # aktivem Filter sichtbar - nur wirklich in dieser Sitzung abgeschlossene
+            # Zeilen (erfasst/übersprungen) werden ausgeblendet.
+            if nur_offene and z["status"] not in ("offen", "vorhanden"):
                 continue
             ergebnis.append(z)
         return ergebnis
