@@ -2318,6 +2318,15 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._btn_verspaetung.clicked.connect(self._verspaetung_erfassen)
         btn_row.addWidget(self._btn_verspaetung)
 
+        self._btn_stapelerfassung = _btn("📚  Stapelerfassung", "#5c3d00", "#3d2900")
+        self._btn_stapelerfassung.setToolTip(
+            "Mehrere Dienstpläne eines Zeitraums einlesen und die Verspätungen "
+            "passend zum jeweiligen Datum abarbeiten"
+        )
+        self._btn_stapelerfassung.setVisible(False)
+        self._btn_stapelerfassung.clicked.connect(self._verspaetung_stapelerfassung)
+        btn_row.addWidget(self._btn_stapelerfassung)
+
         self._btn_psa = _btn("🦺  PSA-Verstoß erfassen", "#6a1a1a", "#4a1010")
         self._btn_psa.setToolTip("Neuen PSA-Verstoß erfassen")
         self._btn_psa.setVisible(False)
@@ -3857,6 +3866,16 @@ class MitarbeiterDokumenteWidget(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Fehler beim Erstellen", str(exc))
 
+    def _verspaetung_stapelerfassung(self):
+        """Mehrere Dienstpläne einlesen und Verspätungen im Workflow abarbeiten."""
+        from gui.verspaetung_stapelerfassung import StapelerfassungDialog
+        dlg = StapelerfassungDialog(parent=self)
+        dlg.exec()
+        # Protokoll-Tabelle unabhängig vom Dialog-Ergebnis aktualisieren,
+        # da Einträge im Workflow bereits direkt gespeichert wurden.
+        self._versp_jahre_aktualisieren()
+        self._versp_lade()
+
     def _verspaetung_bearbeiten(self):
         """Bestehenden Eintrag bearbeiten und Dokument neu erstellen."""
         e = self._versp_aktuell_eintrag()
@@ -4224,6 +4243,7 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._btn_web.setVisible(is_stell)
         self._tabs.setTabVisible(1, is_stell)
         self._btn_verspaetung.setVisible(is_versp)
+        self._btn_stapelerfassung.setVisible(is_versp)
         self._btn_psa.setVisible(is_psa)
         self._btn_zuep_antrag.setVisible(is_schulung)
         self._btn_zuep_vorlagen.setVisible(is_schulung)
@@ -4295,6 +4315,7 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._btn_stellungnahme.setVisible(False)
         self._btn_web.setVisible(False)
         self._btn_verspaetung.setVisible(False)
+        self._btn_stapelerfassung.setVisible(False)
         self._btn_psa.setVisible(False)
         self._btn_zuep_antrag.setVisible(False)
         self._btn_zuep_vorlagen.setVisible(False)
@@ -4314,6 +4335,7 @@ class MitarbeiterDokumenteWidget(QWidget):
         self._btn_stellungnahme.setVisible(False)
         self._btn_web.setVisible(False)
         self._btn_verspaetung.setVisible(False)
+        self._btn_stapelerfassung.setVisible(False)
         self._btn_psa.setVisible(False)
         self._btn_zuep_antrag.setVisible(False)
         self._btn_zuep_vorlagen.setVisible(False)
