@@ -730,7 +730,7 @@ class _VerspaetungDialog(QDialog):
         schnell_layout = QHBoxLayout(schnell_widget)
         schnell_layout.setContentsMargins(0, 0, 0, 0)
         schnell_layout.setSpacing(4)
-        for _min in [10, 20, 30, 40, 50, 60]:
+        for _min in [10, 15, 20, 30, 40, 50, 60]:
             _b = QPushButton(f"+{_min}")
             _b.setFixedWidth(42)
             _b.setToolTip(f"+{_min} Minuten zum tatsächlichen Antritt addieren")

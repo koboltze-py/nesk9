@@ -339,10 +339,11 @@ class StapelerfassungDialog(QDialog):
         v.addLayout(filter_row)
 
         self._liste_table = QTableWidget()
-        self._liste_table.setColumnCount(6)
-        self._liste_table.setHorizontalHeaderLabels(
-            ["Status", "Datum", "Dienst", "Mitarbeiter", "Beginn (Soll)", "Aktionen"]
-        )
+        self._liste_table.setColumnCount(8)
+        self._liste_table.setHorizontalHeaderLabels([
+            "Status", "Datum", "Dienst", "Mitarbeiter", "Beginn (Soll)",
+            "Zeit (Dienstplan)", "Notiz", "Aktionen",
+        ])
         hh = self._liste_table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -350,6 +351,8 @@ class StapelerfassungDialog(QDialog):
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
         self._liste_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._liste_table.verticalHeader().setVisible(False)
         self._liste_table.setAlternatingRowColors(True)
@@ -414,7 +417,9 @@ class StapelerfassungDialog(QDialog):
                     continue
                 start_zeit = person.get("start_zeit")
                 canon = _kanonischer_dienst(kategorie, start_zeit)
-                soll_beginn = start_zeit or dienstbeginn_fuer(canon)
+                # Soll-Beginn = offizielle Standardzeit der Dienstart (nicht der
+                # rohe Excel-Wert, der bereits eine dokumentierte Abweichung sein kann)
+                soll_beginn = dienstbeginn_fuer(canon)
                 mitarbeiter = f"{person.get('nachname', '').strip()}, {person.get('vorname', '').strip()}"
                 schluessel = (datum_str, mitarbeiter.lower(), canon)
 
@@ -431,7 +436,8 @@ class StapelerfassungDialog(QDialog):
                     "dienst_kanonisch": canon,
                     "mitarbeiter": mitarbeiter,
                     "soll_beginn": soll_beginn,
-                    "beginn_geschaetzt": start_zeit is None,
+                    "excel_beginn": start_zeit,
+                    "notiz": (person.get("notiz") or "").strip(),
                     "status": "offen",
                     "versp_id": None,
                     "bestehender_eintrag": None,
@@ -518,17 +524,28 @@ class StapelerfassungDialog(QDialog):
                     item.setToolTip(f"Quelle: {z['quelle_datei']}")
                 self._liste_table.setItem(row, col if col < 3 else 3, item)
 
-            beginn_text = z["soll_beginn"] or "?"
-            if z.get("beginn_geschaetzt"):
-                beginn_text += "  ⚠"
-            beginn_item = QTableWidgetItem(beginn_text)
+            beginn_item = QTableWidgetItem(z["soll_beginn"] or "?")
             beginn_item.setBackground(QColor(bg))
-            if z.get("beginn_geschaetzt"):
-                beginn_item.setToolTip(
-                    "Soll-Beginn konnte nicht aus dem Dienstplan gelesen werden – "
-                    "Standardwert wurde angenommen, bitte im Dialog prüfen."
-                )
             self._liste_table.setItem(row, 4, beginn_item)
+
+            excel_zeit = z.get("excel_beginn")
+            excel_item = QTableWidgetItem(excel_zeit or "–")
+            excel_item.setBackground(QColor(bg))
+            if excel_zeit and excel_zeit != z["soll_beginn"]:
+                excel_item.setForeground(QColor("#b05a00"))
+                excel_item.setToolTip(
+                    "Weicht vom Soll-Beginn ab – im Dienstplan hinterlegte Zeit "
+                    "(evtl. bereits die tatsächliche Ankunftszeit)."
+                )
+            elif not excel_zeit:
+                excel_item.setToolTip("Kein Wert im Dienstplan hinterlegt.")
+            self._liste_table.setItem(row, 5, excel_item)
+
+            notiz_item = QTableWidgetItem(z.get("notiz") or "")
+            notiz_item.setBackground(QColor(bg))
+            if z.get("notiz"):
+                notiz_item.setToolTip(z["notiz"])
+            self._liste_table.setItem(row, 6, notiz_item)
 
             aktionen = QWidget()
             al = QHBoxLayout(aktionen)
@@ -553,7 +570,7 @@ class StapelerfassungDialog(QDialog):
                 )
                 btn_ueberspringen.clicked.connect(lambda checked=False, r=row: self._zeile_ueberspringen(r))
                 al.addWidget(btn_ueberspringen)
-            self._liste_table.setCellWidget(row, 5, aktionen)
+            self._liste_table.setCellWidget(row, 7, aktionen)
 
         self._fortschritt_aktualisieren()
 
@@ -589,13 +606,17 @@ class StapelerfassungDialog(QDialog):
         z = self._sichtbare_zeilen[row]
         from gui.mitarbeiter_dokumente import _VerspaetungDialog
 
+        soll = z["soll_beginn"] or dienstbeginn_fuer(z["dienst_kanonisch"])
         vorbefuellung = {
             "mitarbeiter": z["mitarbeiter"],
             "datum": z["datum"],
             "dienst": z["dienst_kanonisch"],
-            "dienstbeginn": z["soll_beginn"] or dienstbeginn_fuer(z["dienst_kanonisch"]),
-            "dienstantritt": z["soll_beginn"] or dienstbeginn_fuer(z["dienst_kanonisch"]),
+            "dienstbeginn": soll,
+            # Im Dienstplan hinterlegte Zeit ist oft schon die tatsächliche Ankunft
+            "dienstantritt": z.get("excel_beginn") or soll,
         }
+        if z.get("notiz"):
+            vorbefuellung["begruendung"] = z["notiz"]
         bestehend = z.get("bestehender_eintrag")
         if bestehend:
             vorbefuellung.update({
