@@ -396,6 +396,8 @@ PRM_KATEGORIEN = ["WCHS", "WCHR", "WCHC", "BLND", "DEAF", "DPNA", "UMNR", "STCR"
 - HTML-Export
 - Parser für bestehende Word-Dokumente (`functions/dienstplan_parser.py`)
 - Bulmor-Fahrzeuganzahl im Word-Export-Dialog (SpinBox) wird jetzt aus `get_bulmor_gesamt()` geladen statt hartcodiert 5 _(neu, 28.07.2026)_
+- Abschnitt "Letzte 3 Tage – Einsätze & Patienten Station" im Export-Dialog: Einträge abhakbar (zählen zu SL-Einsätze, Persistenz in `json/sl_gezaehlt.json`), Checkboxen jetzt sichtbar gestylt, Warnung vor Export bei nicht abgehakten Einträgen (ignorierbar) _(neu, 01.09.2026)_
+- "SL Tag/Nacht (Name)": editierbare Auswahl mit zuletzt verwendeten Namen aus der Export-Historie (`database/export_historie_db.py::lade_bekannte_sl_namen()`) statt reinem Textfeld _(neu, 01.09.2026)_
 
 ---
 

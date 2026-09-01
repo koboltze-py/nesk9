@@ -5,6 +5,28 @@ Format: `[Datum] Beschreibung – betroffene Dateien`
 
 ---
 
+## 01.09.2026 – v3.12.0 (Branch `abhacken`, gemergt in `main`)
+
+### Verbesserung: Abhak-Feature für SL-Einsätze/Patienten Station + SL-Namen-Auswahl
+
+#### `gui/dienstplan.py` (`ExportDialog`)
+- Checkboxen bei "Letzte 3 Tage – Einsätze & Patienten Station" waren auf manchen
+  Windows-Systemen unsichtbar (fehlendes `QCheckBox::indicator`-Styling) – jetzt
+  explizit gestylt (weiß/grauer Rahmen, blau wenn gehakt, grün/deaktiviert wenn
+  bereits gezählt), Klickfläche vergrößert.
+- Vor dem Export wird jetzt geprüft, ob noch nicht abgehakte Einsätze/Patienten der
+  letzten 3 Tage vorhanden sind – Warnung mit "Ignorieren" (Export trotzdem
+  fortsetzen) oder "Abbrechen" (zurück zum Dialog zum Abhaken, Default).
+- "SL Tag (Name)"/"SL Nacht (Name)" von reinem Textfeld auf editierbare Auswahl
+  (Dropdown + Autovervollständigung) umgestellt, befüllt mit zuletzt verwendeten
+  Namen aus der Export-Historie (Freitext für neue Namen weiterhin möglich).
+
+#### `database/export_historie_db.py`
+- Neue Funktion `lade_bekannte_sl_namen()`: liefert bisher verwendete SL-Tag/-Nacht-
+  Namen aus allen Export-Historie-Einträgen, dedupliziert, neueste zuerst.
+
+---
+
 ## 01.09.2026 – v3.11.0 (Branch `verg`, gemergt in `main`)
 
 ### Neu: Verspätungs-Vergleich mehrerer Monate je Mitarbeiter

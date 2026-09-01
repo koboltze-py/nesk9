@@ -39,7 +39,7 @@ BASE_DIR = _find_base_dir()
 
 ```python
 APP_NAME    = "Nesk3 – DRK Flughafen Köln"
-APP_VERSION = "3.11.0"
+APP_VERSION = "3.12.0"
 APP_LANG    = "de"
 ```
 

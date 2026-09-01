@@ -1,10 +1,30 @@
-# Changelog-Zusammenfassung (v3.4.0 – v3.11.0)
+# Changelog-Zusammenfassung (v3.4.0 – v3.12.0)
 
 > Vollständiger Changelog: `CHANGELOG.md` im Projektverzeichnis
 
 ---
 
-## v3.11.0 (aktuell, 01.09.2026)
+## v3.12.0 (aktuell, 01.09.2026)
+
+### Abhak-Feature für SL-Einsätze/Patienten Station + SL-Namen-Auswahl
+
+**`gui/dienstplan.py`** (`ExportDialog`)
+- Checkboxen bei "Letzte 3 Tage – Einsätze & Patienten Station" jetzt sichtbar
+  (explizites `QCheckBox::indicator`-Styling, war vorher auf manchen Systemen
+  unsichtbar).
+- Warnung vor dem Export, falls noch nicht abgehakte Einträge vorhanden sind
+  (ignorierbar oder zurück zum Abhaken).
+- "SL Tag/Nacht (Name)" jetzt editierbare Auswahl mit zuletzt verwendeten Namen
+  aus der Export-Historie statt reinem Textfeld.
+
+**Git / Build**
+- Branch `abhacken` per Fast-Forward in `main` gemergt, nach `nesk13`/`origin`
+  gepusht
+- Vollständiges ZIP-Backup erstellt, EXE neu gebaut (`dist/Nesk3.exe`)
+
+---
+
+## v3.11.0 (01.09.2026)
 
 ### Verspätungs-Vergleich mehrerer Monate je Mitarbeiter
 
