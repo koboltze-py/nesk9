@@ -1,10 +1,32 @@
-# Changelog-Zusammenfassung (v3.4.0 – v3.10.0)
+# Changelog-Zusammenfassung (v3.4.0 – v3.11.0)
 
 > Vollständiger Changelog: `CHANGELOG.md` im Projektverzeichnis
 
 ---
 
-## v3.10.0 (aktuell, 23.08.2026)
+## v3.11.0 (aktuell, 01.09.2026)
+
+### Verspätungs-Vergleich mehrerer Monate je Mitarbeiter
+
+**`gui/verspaetung_vergleich.py`** (neu)
+- Neuer Button "🔀 Vergleich": dynamische Liste von Monat/Jahr-Zeiträumen (mind. 2,
+  beliebig erweiterbar), Anzahl + Ø-Minuten echter Verspätungen je Mitarbeiter und
+  Zeitraum, Bewertung (bei 2 Zeiträumen direkter Vergleich, ab 3 Zeiträumen wird der
+  gesamte Verlauf betrachtet statt nur erster-vs-letzter Wert), eigenes
+  QPainter-Balkendiagramm, KPI-Zeile.
+- Excel-Export mit fixierter Kopfzeile (`freeze_panes`) und einem Tabellenblatt je
+  Zeitraum mit den Einzel-Verspätungen.
+- Button "📧 Per E-Mail senden": Excel automatisch erzeugt und per Outlook-Entwurf
+  (kein Auto-Send) an die Erste-Hilfe-Station/Herrn Peters versendbar, nutzt
+  bestehende `functions/handys_email.py`-Infrastruktur.
+
+**Git / Build**
+- Branch `verg` per Fast-Forward in `main` gemergt, nach `nesk13`/`origin` gepusht
+- Vollständiges ZIP-Backup erstellt, EXE neu gebaut (`dist/Nesk3.exe`)
+
+---
+
+## v3.10.0 (23.08.2026)
 
 ### Stapelerfassung für Verspätungen + echter Fix des Tab-Wechsel-Einfrierens
 

@@ -5,6 +5,37 @@ Format: `[Datum] Beschreibung – betroffene Dateien`
 
 ---
 
+## 01.09.2026 – v3.11.0 (Branch `verg`, gemergt in `main`)
+
+### Neu: Verspätungs-Vergleich mehrerer Monate je Mitarbeiter
+
+#### `gui/verspaetung_vergleich.py` (neu)
+- Neuer Button "🔀 Vergleich" neben "📚 Stapelerfassung" (Mitarbeiter → Verspätung), öffnet
+  `VergleichDialog`.
+- Dynamische Liste von Zeiträumen (Monat/Jahr) statt fix zwei Monaten: "➕ Weiteren Monat
+  hinzufügen"-Button, Entfernen-Button je Zeile (aktiv ab dem 3. Zeitraum), Standard:
+  Vormonat vs. aktueller Monat.
+- Je Mitarbeiter Anzahl + Ø-Minuten der echten Verspätungen (verspaetung_min > 0) pro
+  Zeitraum, plus Bewertung: bei genau 2 Zeiträumen einfacher direkter Vergleich
+  ("▼ Verbessert (X weniger)"); ab 3 Zeiträumen wird der gesamte Verlauf betrachtet
+  ("▼ Durchgehend verbessert"/"▲ Durchgehend verschlechtert" bei einheitlichem Trend,
+  sonst "↕ Schwankend, per Saldo verbessert/verschlechtert").
+- Eigenes QPainter-Balkendiagramm (kein QtCharts in PySide6 verfügbar) mit einem Balken
+  je Zeitraum und Mitarbeiter, KPI-Zeile (Verbessert/Verschlechtert/Unverändert/Gesamt).
+- Excel-Export: Übersichtsblatt "Vergleich" (Kopfzeile + Mitarbeiter-Spalte fixiert via
+  `freeze_panes`) plus ein eigenes Tabellenblatt je Zeitraum mit den Einzel-Verspätungen.
+- Neuer Button "📧 Per E-Mail senden": erzeugt die Excel-Datei automatisch und öffnet
+  einen Outlook-Entwurf (kein Auto-Send) an `erste-hilfe-station-flughafen@drk-koeln.de`
+  mit Anhang, adressiert an Herrn Peters. Nutzt bestehende Infrastruktur aus
+  `functions/handys_email.py` (`_outlook_mail_oeffnen`, `_absender_name`) statt einer
+  Neuimplementierung.
+
+#### `gui/mitarbeiter_dokumente.py`
+- Neuer `_btn_vergleich` in allen Sichtbarkeits-Umschaltungen (`_zeige_kategorie`,
+  `_zeige_sonderkategorie`, `_zeige_laufzettel_kategorie`) verdrahtet.
+
+---
+
 ## 23.08.2026 – v3.10.0 (Branch `stapel`, gemergt in `main`)
 
 ### Neu: Stapelerfassung für Verspätungen aus mehreren Dienstplänen

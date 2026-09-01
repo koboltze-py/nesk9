@@ -219,6 +219,25 @@ card.set_value("48")  # Wert dynamisch aktualisieren
 - `_VerspaetungDialog` (in `gui/mitarbeiter_dokumente.py`): Schnellauswahl-Button
   „+15 Minuten“ ergänzt
 
+### Verspätungs-Vergleich mehrerer Monate _(neu, 01.09.2026, `gui/verspaetung_vergleich.py`)_
+- Button „🔀 Vergleich“ neben „📚 Stapelerfassung“ (nur bei Kategorie „Verspätung“ sichtbar)
+- `VergleichDialog`: dynamische Liste von Monat/Jahr-Zeiträumen (mind. 2, „➕ Weiteren
+  Monat hinzufügen“, Entfernen-Button je Zeile ab dem 3. Zeitraum aktiv); Standard:
+  Vormonat vs. aktueller Monat
+- Je Mitarbeiter Anzahl + Ø-Minuten der echten Verspätungen pro Zeitraum; Bewertung bei
+  genau 2 Zeiträumen als direkter Vergleich („▼ Verbessert (X weniger)“), ab 3 Zeiträumen
+  wird der gesamte Verlauf betrachtet („▼/▲ Durchgehend verbessert/verschlechtert“ bei
+  einheitlichem Trend, sonst „↕ Schwankend, per Saldo verbessert/verschlechtert“)
+- Eigenes QPainter-Balkendiagramm (ein Balken je Zeitraum/Mitarbeiter, `_VergleichChart`),
+  KPI-Zeile (Verbessert/Verschlechtert/Unverändert/Gesamt-Veränderung)
+- Excel-Export (`_vergleich_als_excel_speichern`): Übersichtsblatt „Vergleich“ mit
+  fixierter Kopfzeile + Mitarbeiter-Spalte (`freeze_panes="B2"`) plus ein eigenes
+  Tabellenblatt je Zeitraum mit den Einzel-Verspätungen (`freeze_panes="A2"`)
+- Button „📧 Per E-Mail senden“: erzeugt die Excel-Datei automatisch (fester Pfad in
+  `Daten/Spät/Monatsliste`) und öffnet einen Outlook-Entwurf (kein Auto-Send) an
+  `erste-hilfe-station-flughafen@drk-koeln.de` mit Anhang, adressiert an Herrn Peters;
+  nutzt `functions/handys_email.py::_outlook_mail_oeffnen()`/`_absender_name()`
+
 ### Fix: Einfrieren beim Tab-Wechsel Statistik → Protokoll _(23.08.2026)_
 - Ursache: `_versp_table`/`_stat_table`/`_stat_detail_table` haben mehrere
   `ResizeToContents`-Spalten; Massen-Befüllung (hunderte Zeilen) während eines laufenden
