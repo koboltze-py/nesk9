@@ -420,14 +420,28 @@ class ExportDialog(QDialog):
             card_layout.setContentsMargins(8, 5, 8, 5)
             card_layout.setSpacing(8)
 
-            # Checkbox
+            # Checkbox (explizites Indicator-Styling, da sonst auf manchen
+            # Windows-Systemen kaum/nicht sichtbar)
             cb = QCheckBox()
             cb.setChecked(bereits)
+            cb.setFixedSize(24, 24)
             if bereits:
                 cb.setEnabled(False)
-                cb.setStyleSheet("background: transparent; border: none;")
+                cb.setStyleSheet(
+                    "QCheckBox { background: transparent; border: none; }"
+                    "QCheckBox::indicator { width: 18px; height: 18px; "
+                    "border: 2px solid #a9dfbf; border-radius: 3px; background: #eafaf1; }"
+                    "QCheckBox::indicator:checked { background: #1e8449; border-color: #1e8449; }"
+                )
             else:
-                cb.setStyleSheet("background: transparent; border: none;")
+                cb.setToolTip("Abhaken = wird zu SL-Einsätze gezählt und gespeichert")
+                cb.setStyleSheet(
+                    "QCheckBox { background: transparent; border: none; }"
+                    "QCheckBox::indicator { width: 18px; height: 18px; "
+                    "border: 2px solid #888; border-radius: 3px; background: white; }"
+                    "QCheckBox::indicator:hover { border-color: #1565a8; }"
+                    "QCheckBox::indicator:checked { background: #1565a8; border-color: #1565a8; }"
+                )
                 cb.toggled.connect(self._sl_toggle)
 
             # Icon + Typ
