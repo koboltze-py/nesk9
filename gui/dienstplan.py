@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QDialog,
     QFormLayout, QComboBox, QDateEdit, QTimeEdit, QTextEdit,
     QMessageBox, QFileDialog, QSpinBox, QFrame, QLineEdit,
-    QTreeView, QSplitter, QFileSystemModel,
+    QTreeView, QSplitter, QFileSystemModel, QCompleter,
     QScrollArea, QCheckBox, QRadioButton, QButtonGroup, QTabWidget
 )
 from PySide6.QtCore import Qt, QDate, QTime, Signal, QFileSystemWatcher
@@ -279,10 +279,23 @@ class ExportDialog(QDialog):
         self._einsaetze.setValue(0)
         self._einsaetze.setToolTip("Anzahl der Schichtleiter-Einsaetze / Behandlungen dieser Schicht")
 
-        self._sl_tag = QLineEdit()
-        self._sl_tag.setPlaceholderText("Name Schichtleiter Tag")
-        self._sl_nacht = QLineEdit()
-        self._sl_nacht.setPlaceholderText("Name Schichtleiter Nacht")
+        self._sl_tag = QComboBox()
+        self._sl_tag.setEditable(True)
+        self._sl_tag.lineEdit().setPlaceholderText("Name Schichtleiter Tag")
+        self._sl_nacht = QComboBox()
+        self._sl_nacht.setEditable(True)
+        self._sl_nacht.lineEdit().setPlaceholderText("Name Schichtleiter Nacht")
+        try:
+            from database.export_historie_db import lade_bekannte_sl_namen
+            bekannte_sl_namen = lade_bekannte_sl_namen()
+        except Exception:
+            bekannte_sl_namen = []
+        for combo in (self._sl_tag, self._sl_nacht):
+            combo.addItems(bekannte_sl_namen)
+            combo.setCurrentText("")
+            completer = QCompleter(bekannte_sl_namen, combo)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            combo.setCompleter(completer)
 
         form.addRow("Von: *",            self._von)
         form.addRow("Bis: *",              self._bis)
@@ -743,8 +756,8 @@ class ExportDialog(QDialog):
             'pax_zahl':                self._pax.value(),
             'bulmor_aktiv':            self._bulmor.value(),
             'einsaetze_zahl':          self._einsaetze.value(),
-            'sl_tag_name':             self._sl_tag.text().strip(),
-            'sl_nacht_name':           self._sl_nacht.text().strip(),
+            'sl_tag_name':             self._sl_tag.currentText().strip(),
+            'sl_nacht_name':           self._sl_nacht.currentText().strip(),
             'ausgabe_pfad':            ausgabe_pfad,
             'ausgeschlossene_vollnamen': ausgeschlossene,
             'format':                  'dashboard' if self._rb_dashboard.isChecked() else 'klassisch',

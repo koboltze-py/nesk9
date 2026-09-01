@@ -89,6 +89,30 @@ def loesche_export(eintrag_id: int) -> None:
     conn.commit()
 
 
+def lade_bekannte_sl_namen(limit: int = 300) -> list[str]:
+    """Bisher verwendete SL-Tag/-Nacht-Namen aus der Export-Historie, neueste zuerst."""
+    conn = _get_conn()
+    rows = conn.execute(
+        """SELECT sl_tag_name AS name, exportiert_am FROM export_historie
+               WHERE trim(sl_tag_name) != ''
+           UNION ALL
+           SELECT sl_nacht_name AS name, exportiert_am FROM export_historie
+               WHERE trim(sl_nacht_name) != ''
+           ORDER BY exportiert_am DESC""",
+    ).fetchall()
+    namen: list[str] = []
+    gesehen: set[str] = set()
+    for row in rows:
+        name = (row["name"] or "").strip()
+        key  = name.lower()
+        if name and key not in gesehen:
+            gesehen.add(key)
+            namen.append(name)
+        if len(namen) >= limit:
+            break
+    return namen
+
+
 def aktualisiere_word_pfad(eintrag_id: int, word_pfad: str) -> None:
     conn = _get_conn()
     conn.execute(
