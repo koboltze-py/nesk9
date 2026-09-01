@@ -689,6 +689,23 @@ class ExportDialog(QDialog):
             if ret != QMessageBox.StandardButton.Yes:
                 self._bis.setFocus()
                 return
+
+        # Nicht abgehakte Einsätze/Patienten der letzten 3 Tage → Warnung
+        offene = sum(1 for cb, typ, eid, pre in self._sl_checkboxen
+                     if not pre and not cb.isChecked())
+        if offene:
+            ret = QMessageBox.warning(
+                self, "Nicht abgehakte Einsätze/Patienten",
+                f"Es sind noch {offene} Eintrag/Einträge der letzten 3 Tage "
+                "(Einsätze & Patienten Station) nicht abgehakt.\n\n"
+                "Bitte oben abhaken, falls sie erfasst wurden,\n"
+                "oder 'Ignorieren' um trotzdem zu exportieren.",
+                QMessageBox.StandardButton.Ignore | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if ret != QMessageBox.StandardButton.Ignore:
+                return
+
         # Speicherort wählen
         ziel_dir = self._STAERKEMELDUNG_DIR if os.path.isdir(self._STAERKEMELDUNG_DIR) else os.path.expanduser("~")
         von_str = f"{qv.day():02d}.{qv.month():02d}.{qv.year()}"
