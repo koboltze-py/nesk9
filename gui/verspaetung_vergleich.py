@@ -60,11 +60,59 @@ def _monatsdaten(monat: int, jahr: int) -> tuple[dict[str, dict], list[dict]]:
     return aggregat, verspaetet
 
 
+def _bewertung(werte: list[dict]) -> tuple[str, str, str]:
+    """Bestimmt Kategorie ("verbessert"/"verschlechtert"/"gleich"), Anzeigetext
+    und Farbe für den Verlauf über die (chronologisch sortierten) Zeiträume.
+
+    Bei genau 2 Zeiträumen ist ein einfacher direkter Vergleich aussagekräftig.
+    Bei 3+ Zeiträumen reicht "erster vs. letzter Wert" allein nicht mehr aus –
+    ein Mitarbeiter kann z. B. erst besser, dann wieder schlechter geworden
+    sein, was eine reine Saldo-Betrachtung verschleiern würde. Deshalb wird
+    zusätzlich geprüft, ob der Verlauf durchgehend in eine Richtung geht."""
+    anzahlen = [w["anzahl"] for w in werte]
+    avg_erste, avg_letzte = werte[0]["avg"], werte[-1]["avg"]
+    anzahl_erste, anzahl_letzte = anzahlen[0], anzahlen[-1]
+    delta = anzahl_erste - anzahl_letzte  # positiv = weniger Verspätungen im letzten Zeitraum
+
+    if len(werte) == 2:
+        if delta > 0:
+            return "verbessert", f"▼ Verbessert ({delta} weniger)", _FARBE_VERBESSERT
+        if delta < 0:
+            return "verschlechtert", f"▲ Verschlechtert (+{abs(delta)})", _FARBE_VERSCHLECHTERT
+        if avg_letzte < avg_erste:
+            return "verbessert", "▼ Verbessert (kürzere Dauer)", _FARBE_VERBESSERT
+        if avg_letzte > avg_erste:
+            return "verschlechtert", "▲ Verschlechtert (längere Dauer)", _FARBE_VERSCHLECHTERT
+        return "gleich", "→ Unverändert", _FARBE_GLEICH
+
+    # 3 oder mehr Zeiträume: gesamten Verlauf betrachten
+    diffs = [anzahlen[i + 1] - anzahlen[i] for i in range(len(anzahlen) - 1)]
+    durchgehend_besser = all(d <= 0 for d in diffs) and any(d < 0 for d in diffs)
+    durchgehend_schlechter = all(d >= 0 for d in diffs) and any(d > 0 for d in diffs)
+
+    if durchgehend_besser:
+        return "verbessert", f"▼ Durchgehend verbessert ({anzahl_erste} → {anzahl_letzte})", _FARBE_VERBESSERT
+    if durchgehend_schlechter:
+        return "verschlechtert", f"▲ Durchgehend verschlechtert ({anzahl_erste} → {anzahl_letzte})", _FARBE_VERSCHLECHTERT
+    if all(d == 0 for d in diffs):
+        return "gleich", "→ Unverändert (alle Zeiträume gleich)", _FARBE_GLEICH
+
+    # Kein einheitlicher Trend (mal besser, mal schlechter) – Saldo entscheidet
+    if delta > 0:
+        return "verbessert", f"↕ Schwankend, per Saldo verbessert ({anzahl_erste} → {anzahl_letzte})", _FARBE_VERBESSERT
+    if delta < 0:
+        return "verschlechtert", f"↕ Schwankend, per Saldo verschlechtert ({anzahl_erste} → {anzahl_letzte})", _FARBE_VERSCHLECHTERT
+    if avg_letzte < avg_erste:
+        return "verbessert", "↕ Schwankend, im Saldo unverändert (aber kürzere Dauer)", _FARBE_VERBESSERT
+    if avg_letzte > avg_erste:
+        return "verschlechtert", "↕ Schwankend, im Saldo unverändert (aber längere Dauer)", _FARBE_VERSCHLECHTERT
+    return "gleich", "↕ Schwankend, im Saldo unverändert", _FARBE_GLEICH
+
+
 def _vergleich_berechnen(perioden: list[tuple[int, int]]) -> tuple[list[dict], list[tuple[str, list[dict]]]]:
     """Baut die Vergleichszeilen (eine je Mitarbeiter, der in mind. einem der
-    Zeiträume mindestens eine Verspätung hatte). Die Bewertung (verbessert/
-    verschlechtert) vergleicht immer den ersten mit dem letzten Zeitraum.
-    Gibt zusätzlich je Zeitraum die Roheinträge zurück (für den Excel-Export)."""
+    Zeiträume mindestens eine Verspätung hatte). Gibt zusätzlich je Zeitraum
+    die Roheinträge zurück (für den Excel-Export)."""
     aggregate: list[dict[str, dict]] = []
     rohdaten_je_periode: list[tuple[str, list[dict]]] = []
     for monat, jahr in perioden:
@@ -77,31 +125,8 @@ def _vergleich_berechnen(perioden: list[tuple[int, int]]) -> tuple[list[dict], l
     zeilen = []
     for ma in alle_ma:
         werte = [a.get(ma, {"anzahl": 0, "avg": 0}) for a in aggregate]
-        anzahl_erste, anzahl_letzte = werte[0]["anzahl"], werte[-1]["anzahl"]
-        avg_erste, avg_letzte = werte[0]["avg"], werte[-1]["avg"]
-        delta = anzahl_erste - anzahl_letzte  # positiv = weniger Verspätungen im letzten Zeitraum = Verbesserung
-
-        if delta > 0:
-            kategorie = "verbessert"
-            trend_text = f"▼ Verbessert ({delta} weniger)"
-            farbe = _FARBE_VERBESSERT
-        elif delta < 0:
-            kategorie = "verschlechtert"
-            trend_text = f"▲ Verschlechtert (+{abs(delta)})"
-            farbe = _FARBE_VERSCHLECHTERT
-        else:
-            if avg_letzte < avg_erste:
-                kategorie = "verbessert"
-                trend_text = "▼ Verbessert (kürzere Dauer)"
-                farbe = _FARBE_VERBESSERT
-            elif avg_letzte > avg_erste:
-                kategorie = "verschlechtert"
-                trend_text = "▲ Verschlechtert (längere Dauer)"
-                farbe = _FARBE_VERSCHLECHTERT
-            else:
-                kategorie = "gleich"
-                trend_text = "→ Unverändert"
-                farbe = _FARBE_GLEICH
+        delta = werte[0]["anzahl"] - werte[-1]["anzahl"]
+        kategorie, trend_text, farbe = _bewertung(werte)
 
         zeilen.append({
             "mitarbeiter": ma,
@@ -284,6 +309,9 @@ def _schreibe_perioden_tabelle(ws, eintraege: list[dict], header_font, header_fi
     if eintraege:
         ws.auto_filter.ref = f"A1:{get_column_letter(len(spalten))}{len(eintraege) + 1}"
 
+    # Kopfzeile bleibt beim Scrollen sichtbar
+    ws.freeze_panes = "A2"
+
 
 def _vergleich_als_excel_speichern(
     zeilen: list[dict],
@@ -353,6 +381,9 @@ def _vergleich_als_excel_speichern(
     if zeilen:
         ws.auto_filter.ref = f"A1:{get_column_letter(letzte_spalte)}{len(zeilen) + 1}"
 
+    # Kopfzeile + Mitarbeiter-Spalte bleiben beim Scrollen sichtbar
+    ws.freeze_panes = "B2"
+
     # ── Ein Tab je Zeitraum mit den Einzel-Verspätungen ─────────────────────
     vorhandene_namen = {ws.title}
     for label, eintraege in rohdaten_je_periode:
@@ -363,6 +394,50 @@ def _vergleich_als_excel_speichern(
 
     os.makedirs(os.path.dirname(pfad), exist_ok=True)
     wb.save(pfad)
+
+
+def _vergleich_email_text(
+    absender: str,
+    label_erste: str,
+    label_letzte: str,
+    anzahl_perioden: int,
+    verbessert: int,
+    verschlechtert: int,
+    gleich: int,
+) -> str:
+    """Baut den E-Mail-Text für den Versand des Verspätungs-Vergleichs an Herrn Peters."""
+    linie = "─" * 42
+    zeitraum_txt = (
+        label_erste if anzahl_perioden == 1 or label_erste == label_letzte
+        else f"{label_erste} bis {label_letzte} ({anzahl_perioden} Zeiträume)"
+    )
+    return (
+        f"Sehr geehrter Herr Peters,\n\n"
+        f"anbei erhalten Sie den Verspätungs-Vergleich der Mitarbeiter der\n"
+        f"DRK Erste-Hilfe-Station Flughafen Köln/Bonn für den Zeitraum\n"
+        f"{zeitraum_txt}.\n\n"
+        f"Die beigefügte Excel-Datei enthält:\n"
+        f"  \u2022 Eine Übersichtstabelle mit Anzahl und durchschnittlicher Dauer der "
+        f"Verspätungen je Mitarbeiter und Zeitraum sowie einer Bewertung "
+        f"(verbessert/verschlechtert/unverändert)\n"
+        f"  \u2022 Je Zeitraum ein eigenes Tabellenblatt mit den jeweiligen Einzel-Verspätungen\n\n"
+        f"Kurzübersicht:\n"
+        f"  \u2022 Verbessert: {verbessert} Mitarbeiter\n"
+        f"  \u2022 Verschlechtert: {verschlechtert} Mitarbeiter\n"
+        f"  \u2022 Unverändert: {gleich} Mitarbeiter\n\n"
+        f"Bitte um Kenntnisnahme.\n\n"
+        f"Mit freundlichen Grüßen\n\n"
+        f"{absender}\n"
+        f"Schichtleiter | DRK Kreisverband Köln e.V.\n"
+        f"Erste-Hilfe-Station Flughafen Köln/Bonn\n\n"
+        f"{linie}\n"
+        f"Deutsches Rotes Kreuz\n"
+        f"Kreisverband Köln e.V.\n"
+        f"Erste-Hilfe-Station Flughafen Köln/Bonn\n"
+        f"Terminal 2 | 51147 Köln\n"
+        f"E-Mail: erste-hilfe-station-flughafen@drk-koeln.de\n"
+        f"{linie}"
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -473,6 +548,16 @@ class VergleichDialog(QDialog):
         )
         btn_excel.clicked.connect(self._excel_export)
         fuss.addWidget(btn_excel)
+
+        btn_email = QPushButton("📧  Per E-Mail senden")
+        btn_email.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_email.setStyleSheet(
+            "QPushButton{background:#0a6ed1;color:white;border:none;"
+            "border-radius:4px;padding:6px 16px;font-weight:bold;}"
+            "QPushButton:hover{background:#085ca8;}"
+        )
+        btn_email.clicked.connect(self._email_senden)
+        fuss.addWidget(btn_email)
         fuss.addStretch()
         btn_schliessen = QPushButton("Schließen")
         btn_schliessen.clicked.connect(self.reject)
@@ -653,3 +738,54 @@ class VergleichDialog(QDialog):
                 os.startfile(pfad)
             except Exception as exc:
                 QMessageBox.warning(self, "Öffnen fehlgeschlagen", str(exc))
+
+    def _email_senden(self):
+        """Erstellt die Excel-Datei und öffnet einen Outlook-Entwurf mit Anhang
+        an die Erste-Hilfe-Station (Herrn Peters) – der Versand selbst erfolgt
+        erst nach Prüfung/Bestätigung durch den Nutzer in Outlook."""
+        if not self._zeilen:
+            QMessageBox.information(self, "Keine Daten", "Bitte zuerst einen Vergleich durchführen.")
+            return
+
+        zeitraum_suffix = "_".join(f"{j}-{m:02d}" for (m, j) in self._perioden)
+        pfad = os.path.join(_EXCEL_STANDARD_DIR, f"Verspaetungen_Vergleich_{zeitraum_suffix}.xlsx")
+
+        try:
+            _vergleich_als_excel_speichern(
+                self._zeilen, self._perioden_labels, self._rohdaten_je_periode, pfad
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Excel-Erstellung fehlgeschlagen", str(exc))
+            return
+
+        verbessert = sum(1 for z in self._zeilen if z["kategorie"] == "verbessert")
+        verschlechtert = sum(1 for z in self._zeilen if z["kategorie"] == "verschlechtert")
+        gleich = sum(1 for z in self._zeilen if z["kategorie"] == "gleich")
+
+        betreff = f"Verspätungs-Vergleich – {self._perioden_labels[0]} bis {self._perioden_labels[-1]}"
+
+        try:
+            from functions.handys_email import _outlook_mail_oeffnen, _absender_name
+            from config import HANDYS_EMAIL_EMPFAENGER
+            text = _vergleich_email_text(
+                _absender_name(), self._perioden_labels[0], self._perioden_labels[-1],
+                len(self._perioden_labels), verbessert, verschlechtert, gleich,
+            )
+            _outlook_mail_oeffnen(HANDYS_EMAIL_EMPFAENGER, betreff, text, pfad)
+            QMessageBox.information(
+                self, "E-Mail vorbereitet",
+                f"Outlook wurde mit der Excel-Datei als Anhang geöffnet.\n\n"
+                f"📄 {pfad}\n\nBitte die E-Mail in Outlook prüfen und senden."
+            )
+        except ImportError:
+            QMessageBox.warning(
+                self, "Outlook nicht verfügbar",
+                f"Die Excel-Datei wurde gespeichert, konnte aber nicht automatisch an "
+                f"eine E-Mail angehängt werden (Outlook/pywin32 nicht verfügbar):\n\n"
+                f"📄 {pfad}\n\nBitte manuell an erste-hilfe-station-flughafen@drk-koeln.de senden."
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "E-Mail konnte nicht erstellt werden",
+                f"{exc}\n\nDie Excel-Datei wurde aber gespeichert unter:\n📄 {pfad}"
+            )
